@@ -1,0 +1,24 @@
+name: Предложение
+description: Расскажите, какую задачу вы хотите решить с помощью Molvi Flow.
+body:
+  - type: markdown
+    attributes:
+      value: Используйте вымышленные примеры. Уберите личные данные, ключи, коды сопряжения и реальные записи.
+  - type: textarea
+    id: task
+    attributes:
+      label: Что вы пытаетесь сделать?
+      description: Где вы работаете и какой шаг сейчас вызывает затруднения?
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Как должен выглядеть результат?
+      description: Можно привести пример фразы до и после обработки.
+    validations:
+      required: true
+  - type: textarea
+    id: existing
+    attributes:
+      label: Как вы решаете эту задачу сейчас?

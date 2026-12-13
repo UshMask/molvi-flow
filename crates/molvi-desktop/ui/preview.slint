@@ -1,0 +1,123 @@
+// A display-only overlay. The viewport follows the newest lines without accepting focus.
+import { VoiceEdge } from "voice-feedback.slint";
+export enum PreviewTone { normal, working, error }
+export component PreviewWindow inherits Window {
+    in property <bool> motion: true;
+    in property <bool> listening;
+    in property <float> level;
+    private property <float> reveal: 1;
+    private property <color> incoming: root.accent.with-alpha(0.28 + 0.72 * (1 - (1 - reveal) * (1 - reveal)));
+    Timer {
+        interval: 16ms;
+        running: root.reveal < 1;
+        triggered => { root.reveal = min(1, root.reveal + 0.08); }
+    }
+
+    in property <PreviewTone> tone: normal;
+    in-out property <string> preview_text;
+    private property <string> draft-suffix;
+    out property <string> full-text: root.preview_text + root.draft-suffix;
+    private property <color> ink: root.ui_light ? #202C2B : #EEF4F2;
+    private property <color> accent: root.ui_light ? #176B59 : #91e6ce;
+    private property <color> status-color: root.tone == PreviewTone.error
+        ? (root.ui_light ? #9e3f40 : #f4a8a4) : root.tone == PreviewTone.working
+        ? (root.ui_light ? #6653a5 : #c1aeff) : root.accent;
+
+    public function show-revision(prefix: string, suffix: string) {
+        if root.full-text != prefix + suffix || suffix == "" {
+            root.reveal = root.motion && suffix != "" ? 0 : 1;
+        }
+        root.preview_text = prefix;
+        root.draft-suffix = suffix;
+    }
+    public function show-text(value: string) {
+        root.show-revision(value, "");
+    }
+    in-out property <string> status;
+    in-out property <bool> ui_light;
+    in-out property <float> ui_scale: 1;
+    private property <float> u: max(0.85, min(1.5, root.ui_scale));
+
+    title: "Molviflow Preview";
+    no-frame: true;
+    background: transparent;
+    always-on-top: true;
+    width: root.full-text == "" ? clamp(status-size.preferred-width + 46px * u, 160px * u, 400px * u) : 400px * u;
+    height: (28px * u) + header.height + viewport.height
+        + (header.height > 0px && viewport.height > 0px ? 5px * u : 0px);
+
+    status-size := Text {
+        visible: false;
+        text: root.status;
+        font-size: 13px * root.u;
+        font-weight: 500;
+    }
+
+    // Measure four actual lines in the current font and scale. An arbitrary
+    // pixel cap cuts through the preceding line when the tail scrolls into view.
+    four-lines := Text {
+        visible: false;
+        text: "М\nМ\nМ\nМ";
+        font-size: 16px * root.u;
+    }
+
+    Rectangle {
+        x: 4px * root.u;
+        y: 4px * root.u;
+        width: root.width - 2 * self.x;
+        height: root.height - 2 * self.y;
+        border-radius: 12px * root.u;
+        background: root.ui_light ? #F7FAF9 : #1e282c;
+        border-width: 1px;
+        border-color: root.tone == PreviewTone.error ? root.status-color : root.ui_light ? #CDD7D2 : #46565b;
+
+        if (root.listening || root.tone == PreviewTone.working) && root.tone != PreviewTone.error : VoiceEdge {
+            x: 11px * root.u;
+            width: parent.width - 2 * self.x;
+            height: parent.height - 2px;
+            y: 1px;
+            level: root.level;
+            processing: root.tone == PreviewTone.working;
+            light: root.ui_light;
+            scale: 1.32 * root.u;
+            motion: root.motion;
+        }
+        if root.status != "" : Rectangle {
+            x: 13px * root.u;
+            y: header.y + 3px * root.u;
+            width: 6px * root.u;
+            height: 10px * root.u;
+            border-radius: self.width / 2;
+            background: root.status-color;
+        }
+        header := Text {
+            x: 25px * root.u;
+            y: 10px * root.u;
+            width: parent.width - self.x - 12px * root.u;
+            height: root.status == "" ? 0px : self.preferred-height;
+            text: root.status;
+            wrap: word-wrap;
+            font-size: 13px * root.u;
+            font-weight: 500;
+            color: root.ui_light ? #394452 : #D1D8E2;
+        }
+        viewport := Rectangle {
+            x: 12px * root.u;
+            y: header.y + header.height + (header.height > 0px && root.full-text != "" ? 5px * root.u : 0px);
+            width: parent.width - 2 * self.x;
+            height: root.full-text == "" ? 0px : min(transcript.preferred-height, four-lines.preferred-height);
+            clip: true;
+            transcript := StyledText {
+                width: parent.width;
+                height: self.preferred-height;
+                y: min(0px, parent.height - self.height) + (root.preview_text == "" ? (1 - root.reveal) * 4px * root.u : 0px);
+                animate y { duration: root.motion && root.preview_text != "" && root.listening ? 120ms : 0ms; easing: ease-out; }
+                text: root.status == "" && root.draft-suffix != ""
+                    ? @markdown("\{root.preview_text}<font color=\"\{root.incoming}\">\{root.draft-suffix}</font>")
+                    : @markdown("\{root.full-text}");
+                default-font-size: 16px * root.u;
+                default-color: root.ink;
+            }
+        }
+    }
+}

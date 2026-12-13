@@ -1,0 +1,166 @@
+import { ToolWindow, ToolAction, SectionLabel, StatusLine } from "tool-window.slint";
+import { SettingsColors } from "settings-controls.slint";
+import { CheckBox, ComboBox, ListView } from "std-widgets.slint";
+import { ActionArea } from "action-area.slint";
+import { LineEdit, TextEdit } from "editors.slint";
+
+export component CaptionsWindow inherits ToolWindow {
+    title: root.meeting ? "Локальная встреча — Molvi Flow" : "Живые субтитры — Molvi Flow";
+    width: 740px; height: root.meeting ? 600px : 302px; always-on-top: true;
+    background: #131b25e8;
+    in-out property <bool> running: false;
+    in-out property <bool> stopping: false;
+    in-out property <bool> translate: false;
+    in-out property <string> transcript;
+    in-out property <string> status: "Звук компьютера не захватывается";
+    callback start(); callback stop(); callback save_options();
+
+    in-out property <bool> meeting;
+    in-out property <bool> auto-speakers: false;
+    in-out property <bool> rename-group: false;
+    in-out property <int> selected-voice: 0;
+    in-out property <bool> exporting;
+    in-out property <bool> confirm-clear;
+    in-out property <[string]> lines;
+    in-out property <[string]> marks;
+    in-out property <int> selected: -1;
+    in-out property <int> mark;
+    in-out property <string> speaker;
+    in-out property <string> quote;
+    in-out property <string> notice;
+    callback received(int, string, int);
+    callback pick(int);
+    callback annotate();
+    callback clear-notes();
+    callback export-notes();
+
+    VerticalLayout {
+        padding: 16px; spacing: 10px;
+        Rectangle {
+            vertical-stretch: root.meeting ? 0 : 1;
+            preferred-height: root.meeting ? 108px : 150px;
+            background: SettingsColors.sidebar;
+            border-width: 1px;
+            border-color: root.running ? #396458 : SettingsColors.border;
+            border-radius: 12px;
+            Rectangle {
+                x: 16px; y: 12px;
+                width: parent.width - 32px; height: parent.height - 24px;
+                clip: true;
+                Text {
+                    width: parent.width;
+                    height: self.preferred-height;
+                    y: parent.height < self.height ? parent.height - self.height : (parent.height - self.height) / 2;
+                    text: root.transcript != "" ? root.transcript : root.running ? "Жду речь…" : "Здесь появятся субтитры";
+                    color: root.transcript != "" ? SettingsColors.text : SettingsColors.muted;
+                    font-size: root.meeting ? 18px : 22px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        StatusLine { message: root.status; active: root.running; }
+        if !root.running : Text {
+            text: root.meeting
+                ? "Только системный звук, без микрофона и облака. Текст остаётся в памяти до очистки или выхода из приложения. Экспорт создаст файл Markdown в папке пользователя."
+                : "Субтитры используют выбранные сервисы распознавания и перевода. При облачной обработке им передаётся звук или текст.";
+            color: SettingsColors.secondary; wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            CheckBox {
+                text: "Локальная встреча"; checked <=> root.meeting;
+                enabled: !root.running && !root.exporting;
+                toggled => {
+                    root.confirm-clear = false;
+                    root.transcript = "";
+                    root.status = "Звук компьютера не захватывается";
+                }
+            }
+            if !root.meeting : CheckBox {
+                text: "Переводить"; checked <=> root.translate; enabled: !root.running;
+                toggled => { root.save_options(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if !root.meeting || root.running || root.lines.length == 0 : ToolAction {
+                label: root.stopping ? "Прервать" : root.running ? "Остановить" : root.meeting ? "Начать встречу" : "Начать субтитры";
+                primary: true;
+                clicked => { if root.running { root.stop(); } else { root.start(); } }
+            }
+            if root.meeting && !root.running && root.lines.length > 0 : HorizontalLayout {
+                spacing: 8px;
+                if root.confirm-clear : ToolAction {
+                    label: "Отмена"; clicked => { root.confirm-clear = false; }
+                }
+                ToolAction {
+                    label: root.confirm-clear ? "Удалить все реплики" : "Очистить встречу";
+                    enabled: !root.exporting;
+                    clicked => { if root.confirm-clear { root.clear-notes(); } else { root.confirm-clear = true; } }
+                }
+                if !root.confirm-clear : ToolAction {
+                    label: "Экспорт Markdown"; primary: true; enabled: !root.exporting;
+                    clicked => { root.export-notes(); }
+                }
+            }
+        }
+        if root.meeting : VerticalLayout {
+            spacing: 8px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                SectionLabel { text: "Стенограмма · " + root.lines.length; horizontal-stretch: 1; }
+                if root.lines.length == 0 : CheckBox {
+                    text: "Разделять голоса · эксперимент";
+                    checked <=> root.auto-speakers; enabled: !root.running;
+                }
+                if root.selected-voice > 0 : CheckBox {
+                    text: "Имя для группы " + root.selected-voice;
+                    checked <=> root.rename-group; enabled: !root.exporting;
+                }
+                ToolAction {
+                    label: "Последняя реплика"; enabled: root.lines.length > 0;
+                    clicked => { root.pick(root.lines.length - 1); }
+                }
+            }
+            ListView {
+                vertical-stretch: 1;
+                for line[idx] in root.lines : ActionArea {
+                    height: 36px;
+                    clicked => { root.pick(idx); }
+                    Rectangle {
+                        height: parent.height - 2px;
+                        border-radius: 7px;
+                        background: root.selected == idx ? SettingsColors.active : SettingsColors.surface;
+                        Text {
+                            x: 10px; width: parent.width - 20px;
+                            text: line; overflow: elide; vertical-alignment: center;
+                            color: root.selected == idx ? SettingsColors.accent : SettingsColors.text;
+                        }
+                    }
+                }
+            }
+            if root.selected < 0 : Text {
+                text: root.auto-speakers
+                    ? "Группы голосов приблизительные. Похожие или одновременные голоса могут смешиваться. Для исправления выберите реплику."
+                    : "Выберите реплику для ручной отметки. Если конспект не составлен, в экспорт войдёт автоматическая подборка цитат.";
+                color: SettingsColors.secondary; wrap: word-wrap;
+            }
+            if root.selected >= 0 : TextEdit { text: root.quote; read-only: true; height: 60px; }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    text <=> root.speaker; placeholder-text: "Участник (вручную)";
+                    enabled: root.selected >= 0 && !root.exporting; horizontal-stretch: 1;
+                }
+                ComboBox {
+                    model: root.marks; current-index <=> root.mark;
+                    enabled: root.selected >= 0 && !root.exporting; width: 160px;
+                }
+                ToolAction {
+                    label: "Применить"; enabled: root.selected >= 0 && !root.exporting;
+                    clicked => { root.annotate(); }
+                }
+            }
+            if root.notice != "" : StatusLine { message: root.notice; }
+        }
+    }
+}

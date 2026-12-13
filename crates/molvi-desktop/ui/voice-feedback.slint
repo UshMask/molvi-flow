@@ -1,0 +1,77 @@
+// Decorative layers only. Capture and recognition own the values and lifetime.
+export component VoiceEdge inherits Rectangle {
+    in property <float> level;
+    in property <bool> processing;
+    in property <bool> vertical;
+    in property <bool> reverse-edge;
+    in property <bool> light;
+    in property <bool> motion: true;
+    in property <float> scale: 1;
+    private property <float> strength: clamp(root.level, 0, 1);
+    animate strength { duration: root.motion ? 90ms : 0ms; }
+    private property <float> position: root.processing && root.motion
+        ? 0.5 + 0.46 * sin(360deg * mod(animation-tick(), 2600ms) / 2600ms) : 0.5;
+    private property <length> axis: root.vertical ? root.height : root.width;
+    private property <length> span: root.axis * (root.processing ? 0.38 : 0.48 + 0.48 * root.strength);
+    private property <length> depth: root.scale * (root.processing ? 6px : 3px + 9px * root.strength);
+    private property <length> along: (root.axis - root.span) * root.position;
+    private property <color> ink: root.processing
+        ? (root.light ? #6653a5 : #c1aeff) : (root.light ? #047b72 : #71f6d7);
+    clip: true;
+    Rectangle {
+        x: root.vertical ? (root.reverse-edge ? -self.width / 2 : root.width - self.width / 2) : root.along;
+        y: root.vertical ? root.along : (root.reverse-edge ? -self.height / 2 : root.height - self.height / 2);
+        width: root.vertical ? 2 * root.depth : root.span;
+        height: root.vertical ? root.span : 2 * root.depth;
+        Image {
+            source: @image-url("icons/voice-halo.svg");
+            image-fit: fill;
+            width: parent.width;
+            height: parent.height;
+            colorize: root.ink;
+        }
+    }
+    Rectangle {
+        x: root.vertical ? (root.reverse-edge ? 0px : root.width - self.width) : root.along;
+        y: root.vertical ? root.along : (root.reverse-edge ? 0px : root.height - self.height);
+        width: root.vertical ? 2px * root.scale : root.span;
+        height: root.vertical ? root.span : 2px * root.scale;
+        background: @linear-gradient(root.vertical ? 180deg : 90deg, transparent, root.ink, transparent);
+    }
+}
+
+export component MicrophoneMeter inherits Rectangle {
+    in property <float> level;
+    in property <bool> active;
+    private property <float> value: root.active ? clamp(root.level, 0, 1) : 0;
+    height: 10px;
+    border-radius: self.height / 2;
+    background: #303e44;
+    accessible-role: progress-indicator;
+    accessible-label: "Уровень микрофона";
+    accessible-value: round(root.value * 100) + "%";
+    Rectangle {
+        x: 0px;
+        width: parent.width * root.value;
+        height: parent.height;
+        border-radius: min(self.width, self.height) / 2;
+        background: #67e7c2;
+    }
+}
+
+export component ThinkingOrb inherits Rectangle {
+    in property <bool> motion: true;
+    private property <float> phase: root.motion ? sin(360deg * mod(animation-tick(), 2400ms) / 2400ms) : 0;
+    width: 14px;
+    height: 14px;
+    border-radius: self.width / 2;
+    background: #839ee4;
+    Rectangle {
+        x: parent.width * (0.25 + 0.09 * root.phase);
+        y: parent.height * 0.18;
+        width: parent.width * 0.35;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #ffffffac;
+    }
+}

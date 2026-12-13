@@ -1,0 +1,5 @@
+# Package checks use upstream SHA-256 values. Preserve the original license bytes
+# on Windows even when Git is configured with core.autocrlf=true.
+licenses/** -text
+*.png binary
+*.ico binary

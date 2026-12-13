@@ -1,0 +1,43 @@
+import { ToolWindow, ToolAction, WindowHeading } from "tool-window.slint";
+import { SettingsColors } from "settings-controls.slint";
+
+export component ProcessingSetupWindow inherits ToolWindow {
+    title: "Настройка диктовки — Molvi Flow";
+    width: 456px;
+    height: 224px;
+    always-on-top: true;
+    in property <bool> translation;
+    in property <string> reason;
+    callback configure();
+    callback dismiss();
+    VerticalLayout {
+        padding: 20px;
+        spacing: 10px;
+        WindowHeading {
+            font-size: 21px;
+            text: root.translation ? "Настройте перевод" : "Настройте редактирование";
+        }
+        Text {
+            text: root.reason;
+            color: SettingsColors.text;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            vertical-stretch: 1;
+        }
+        Text {
+            text: root.translation ? "Можно продолжить диктовку без перевода." : "Можно продолжить диктовку без редактирования ИИ.";
+            color: SettingsColors.secondary;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            ToolAction { label: "Позже"; clicked => { root.dismiss(); } }
+            ToolAction {
+                primary: true;
+                label: root.translation ? "Настроить перевод" : "Настроить редактирование";
+                clicked => { root.configure(); }
+            }
+        }
+    }
+}

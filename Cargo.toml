@@ -1,0 +1,55 @@
+[workspace]
+members = [
+    "crates/molvi-core",
+    "crates/molvi-desktop",
+    "crates/molvi-mobile",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.1"
+edition = "2021"
+authors = ["UshMask"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/UshMask/molvi-flow"
+
+[workspace.dependencies]
+tokio = { version = "1.40", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "1.0"
+anyhow = "1.0"
+cpal = "0.15"
+rubato = "0.15"
+ringbuf = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "multipart"] }
+arboard = "3.4"
+keyring = { version = "3.0", features = ["windows-native"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+slint = "1.9"
+slint-build = "1.9"
+windows-sys = "0.59"
+ort = { version = "2.0.0-rc.15", features = ["tls-native", "directml"] }
+ndarray = "0.16"
+jni = { version = "0.21", default-features = false }
+
+# Профиль разработки: цель — не раздувать target и не копить incremental-кеши.
+# debug=1 (line tables) сохраняет читаемые backtrace, а полная debug-инфа
+# зависимостей почти никогда не нужна и занимает гигабайты.
+[profile.dev]
+debug = 1
+incremental = false
+
+[profile.dev.package."*"]
+debug = 0
+
+# Release-профиль оптимизирован под размер бинарника, а не под пиковую скорость
+# Rust-кода: тяжёлые вычисления всё равно уходят в ONNX Runtime / DirectML.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

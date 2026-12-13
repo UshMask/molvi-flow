@@ -1,0 +1,86 @@
+import { ComboBox } from "std-widgets.slint";
+import { LineEdit } from "editors.slint";
+import { SettingsColors, SettingsAction, SettingsCard } from "settings-controls.slint";
+
+export component TextModel inherits SettingsCard {
+    in property <bool> translation;
+    in-out property <int> backend;
+    in-out property <string> file;
+    in-out property <string> provider;
+    in-out property <string> url;
+    in-out property <string> model;
+    in-out property <string> api-key;
+    in-out property <string> server-url;
+    in-out property <string> server-model;
+    in-out property <string> server-key;
+    in-out property <string> status;
+    in property <bool> busy;
+    callback choose-file();
+    callback test();
+    callback provider-changed();
+
+    Text { text: "Где обрабатывать текст"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
+    HorizontalLayout {
+        spacing: 6px;
+        for option in [{id: 2, title: "Файл GGUF"}, {id: 1, title: "Локальный сервер"}, {id: 0, title: "Облако"}] : SettingsAction {
+            horizontal-stretch: 1;
+            label: option.title;
+            primary: root.backend == option.id;
+            clicked => { root.backend = option.id; root.status = ""; }
+        }
+    }
+
+    if root.backend == 2 : HorizontalLayout {
+        spacing: 8px;
+        LineEdit { text <=> root.file; placeholder-text: "Путь к файлу модели .gguf"; horizontal-stretch: 1; edited => {root.status = "";} }
+        SettingsAction { label: "Выбрать файл"; clicked => { root.choose-file(); } }
+    }
+    if root.backend == 1 : VerticalLayout {
+        spacing: 8px;
+        LineEdit { text <=> root.server-url; placeholder-text: "http://127.0.0.1:8080/v1"; edited => {root.server-key = ""; root.status = "";} }
+        HorizontalLayout {
+            spacing: 8px;
+            LineEdit { text <=> root.server-model; placeholder-text: "Модель сервера"; edited => {root.status = "";} }
+            LineEdit { text <=> root.server-key; input-type: password; placeholder-text: "Ключ, если нужен"; edited => {root.status = "";} }
+        }
+    }
+    if root.backend == 0 : VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            ComboBox {
+                width: 188px;
+                model: root.translation ? ["OpenRouter", "RouterAI", "Groq", "Свой API"] : ["OpenRouter", "RouterAI", "Groq", "Свой API", "Автовыбор"];
+                current-value: root.provider == "Custom" ? "Свой API" : root.provider == "Auto" ? "Автовыбор" : root.provider;
+                selected(value) => {
+                    root.provider = value == "Свой API" ? "Custom" : value == "Автовыбор" ? "Auto" : value;
+                    root.api-key = "";
+                    root.status = "";
+                    root.url = value == "Groq" ? "https://api.groq.com/openai/v1" : value == "RouterAI" ? "https://routerai.ru/api/v1" : value == "OpenRouter" ? "https://openrouter.ai/api/v1" : "";
+                    root.model = value == "Groq" ? "llama-3.3-70b-versatile" : value == "RouterAI" ? "deepseek/deepseek-v4.1-flash" : value == "OpenRouter" ? "openai/gpt-4o-mini" : "";
+                    root.provider-changed();
+                }
+            }
+            if root.provider != "Auto" : LineEdit { horizontal-stretch: 1; text <=> root.model; placeholder-text: "Название модели"; edited => { root.status = ""; } }
+            if root.provider == "Auto" : Text { text: "RouterAI или Groq по сохранённому ключу"; color: SettingsColors.secondary; wrap: word-wrap; vertical-alignment: center; }
+        }
+        if root.provider == "Custom" : LineEdit { text <=> root.url; placeholder-text: "Адрес совместимого API, например https://server/v1"; edited => { root.api-key = ""; root.status = ""; } }
+        if root.provider != "Auto" && (!root.translation || root.provider != "Groq") : LineEdit {
+            text <=> root.api-key; input-type: password;
+            placeholder-text: root.translation ? "Ключ API выбранного провайдера" : "Ключ для редактирования · оставьте пустым, если уже сохранён";
+            edited => { root.status = ""; }
+        }
+        if root.translation && root.provider == "Groq" : Text { text: "Ключ Groq задаётся в разделе «Распознавание»."; color: SettingsColors.secondary; }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        SettingsAction { label: root.busy ? "Проверяем…" : "Проверить модель"; enabled: !root.busy; clicked => {root.test();} }
+        Text {
+            text: root.backend == 2 ? "Выберите файл .gguf с текстовой моделью. Текст обрабатывается на этом компьютере."
+                : root.backend == 1 ? "Запустите совместимый сервер на этом ПК и укажите его адрес и модель."
+                : "Проверка отправит провайдеру короткий пример. Запрос может быть платным.";
+            color: SettingsColors.secondary; font-size: 12px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1;
+        }
+    }
+    if root.status != "" : Text { text: root.status; color: SettingsColors.accent; wrap: word-wrap; }
+}

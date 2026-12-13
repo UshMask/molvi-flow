@@ -1,0 +1,76 @@
+import { ToolWindow, ToolAction, WindowHeading, SectionLabel, StatusLine } from "tool-window.slint";
+import { SettingsCard } from "settings-controls.slint";
+import { LineEdit } from "editors.slint";
+import { ScrollView, ComboBox, CheckBox } from "std-widgets.slint";
+export component DictionaryWindow inherits ToolWindow {
+    title: "Словарь — Molvi Flow";
+    width: 640px; height: 610px;
+    in-out property <[string]> names: [];
+    in-out property <int> selected: 0;
+    in-out property <string> query;
+    in-out property <string> kind: "correction";
+    callback query-changed();
+    in-out property <string> source;
+    in-out property <string> replacement;
+    in-out property <string> language;
+    in-out property <string> application;
+    in-out property <bool> entry-enabled: true;
+    in-out property <string> file-path;
+    in-out property <string> status;
+    callback select-entry(int);
+    callback new-entry();
+    callback save-entry();
+    callback delete-entry();
+    callback import-file();
+    callback export-file();
+    VerticalLayout {
+        padding: 20px; spacing: 10px;
+        WindowHeading { text: "Словарь"; }
+        LineEdit { text <=> root.query; placeholder-text: "Поиск по словарю"; edited => { root.query-changed(); } }
+        ScrollView {
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
+                alignment: start; spacing: 12px;
+                SettingsCard {
+                    SectionLabel { text: "Термины и исправления"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ComboBox { horizontal-stretch: 1; model: root.names; current-index <=> root.selected; selected(value) => { root.select-entry(self.current-index); } }
+                        ToolAction { label: "Добавить"; clicked => { root.new-entry(); } }
+                    }
+                    ComboBox {
+                        accessible-label: "Тип записи";
+                        model: ["Слово", "Произношение", "Исправление"];
+                        current-index: root.kind == "word" ? 0 : root.kind == "pronunciation" ? 1 : 2;
+                        selected(value) => {
+                            root.kind = ["word", "pronunciation", "correction"][self.current-index];
+                        }
+                    }
+                    LineEdit { text <=> root.source; placeholder-text: "Как распознаётся слово или фраза"; }
+                    LineEdit { text <=> root.replacement; placeholder-text: "Правильное написание"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit { text <=> root.language; placeholder-text: "Код языка (ru, en) или пусто для всех"; }
+                        LineEdit { text <=> root.application; placeholder-text: "Имя приложения.exe или пусто для всех"; }
+                    }
+                    CheckBox { text: "Использовать запись"; checked <=> root.entry-enabled; }
+                    HorizontalLayout {
+                        spacing: 8px; alignment: start;
+                        ToolAction { label: "Сохранить"; primary: true; clicked => { root.save-entry(); } }
+                        ToolAction { label: "Удалить запись"; clicked => { root.delete-entry(); } }
+                    }
+                }
+                SettingsCard {
+                    SectionLabel { text: "Импорт и экспорт"; }
+                    LineEdit { text <=> root.file-path; placeholder-text: "Путь к файлу .json / .csv / .txt"; }
+                    HorizontalLayout {
+                        spacing: 8px; alignment: start;
+                        ToolAction { label: "Импортировать (добавить)"; clicked => { root.import-file(); } }
+                        ToolAction { label: "Экспортировать в новый файл"; clicked => { root.export-file(); } }
+                    }
+                }
+            }
+        }
+        if root.status != "" : StatusLine { message: root.status; }
+    }
+}

@@ -1,0 +1,56 @@
+// Standard editing shortcuts for Russian keyboard layout; ASCII stays with Slint.
+import { LineEdit as NativeLineEdit, TextEdit as NativeTextEdit } from "std-widgets.slint";
+
+export component LayoutTextInput inherits TextInput {
+    key-pressed(event) => {
+        if event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.shift {
+            if event.text == "м" || event.text == "М" {
+                if !root.read-only { root.paste(); }
+                return accept;
+            }
+            if event.text == "с" || event.text == "С" { root.copy(); return accept; }
+            if event.text == "ч" || event.text == "Ч" {
+                if !root.read-only { root.cut(); }
+                return accept;
+            }
+            if event.text == "ф" || event.text == "Ф" { root.select-all(); return accept; }
+        }
+        return reject;
+    }
+}
+
+export component LineEdit inherits NativeLineEdit {
+    key-pressed(event) => {
+        if event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.shift {
+            if event.text == "м" || event.text == "М" {
+                if !root.read-only { root.paste(); }
+                return accept;
+            }
+            if event.text == "с" || event.text == "С" { root.copy(); return accept; }
+            if event.text == "ч" || event.text == "Ч" {
+                if !root.read-only { root.cut(); }
+                return accept;
+            }
+            if event.text == "ф" || event.text == "Ф" { root.select-all(); return accept; }
+        }
+        return reject;
+    }
+}
+
+export component TextEdit inherits NativeTextEdit {
+    key-pressed(event) => {
+        if event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.shift {
+            if event.text == "м" || event.text == "М" {
+                if !root.read-only { root.paste(); }
+                return accept;
+            }
+            if event.text == "с" || event.text == "С" { root.copy(); return accept; }
+            if event.text == "ч" || event.text == "Ч" {
+                if !root.read-only { root.cut(); }
+                return accept;
+            }
+            if event.text == "ф" || event.text == "Ф" { root.select-all(); return accept; }
+        }
+        return reject;
+    }
+}

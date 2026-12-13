@@ -1,0 +1,67 @@
+import { ToolWindow, ToolAction, WindowHeading, SectionLabel, StatusLine } from "tool-window.slint";
+import { SettingsCard, SettingsColors } from "settings-controls.slint";
+import { LineEdit, TextEdit } from "editors.slint";
+
+export component SpeechWindow inherits ToolWindow {
+    title: "Озвучивание — Molvi Flow"; width: 660px; height: 490px;
+    in-out property <string> text;
+    in-out property <string> executable;
+    in-out property <string> model;
+    in-out property <bool> busy;
+    in-out property <string> status;
+    in-out property <int> sample_index: 0;
+    in-out property <bool> show_voice_options: false;
+    out property <string> speech_input: root.sample_index == 0 ? root.text : [
+        "Завтра в десять утра обсудим обновление программы. Не забудьте подготовить вопросы.",
+        "Во сколько начнётся встреча? Успеем ли мы обсудить все три проекта?",
+        "Откройте настройки, выберите микрофон и произнесите несколько слов."
+    ][root.sample_index - 1];
+    callback speak(); callback stop(); callback save_options();
+
+    VerticalLayout {
+        padding: 20px; spacing: 12px;
+        WindowHeading { text: "Озвучивание текста"; }
+        HorizontalLayout {
+            spacing: 8px; alignment: start;
+            for title[index] in ["Мой текст", "Напоминание", "Вопрос", "Инструкция"] : ToolAction {
+                label: title; primary: root.sample_index == index; enabled: !root.busy;
+                clicked => { root.sample_index = index; root.status = ""; }
+            }
+        }
+        if root.sample_index == 0 : TextEdit {
+            text <=> root.text; enabled: !root.busy; vertical-stretch: 1;
+            placeholder-text: "Введите текст или выберите пример выше";
+            wrap: word-wrap;
+        }
+        if root.sample_index != 0 : SettingsCard {
+            vertical-stretch: 1;
+            Text { text: root.speech_input; color: SettingsColors.text; wrap: word-wrap;
+                font-size: 19px; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            SectionLabel { text: root.executable == "" && root.model == "" ? "Голос Windows" : "Голос Piper"; vertical-alignment: center; horizontal-stretch: 1; }
+            if !root.show_voice_options : Text {
+                text: root.executable == "" && root.model == "" ? "Можно подключить Piper" : "Можно вернуться к голосу Windows";
+                color: SettingsColors.muted;
+                vertical-alignment: center;
+            }
+            ToolAction { label: root.show_voice_options ? "Свернуть" : "Настроить голос"; enabled: !root.busy;
+                clicked => { root.show_voice_options = !root.show_voice_options; } }
+        }
+        if root.show_voice_options : SettingsCard {
+            vertical-stretch: 0;
+            Text { text: "Для голоса Windows оставьте оба поля пустыми."; color: SettingsColors.secondary; }
+            LineEdit { text <=> root.executable; placeholder-text: "Путь к piper.exe"; enabled: !root.busy; }
+            LineEdit { text <=> root.model; placeholder-text: "Путь к голосу .onnx (рядом нужен .onnx.json)"; enabled: !root.busy; }
+        }
+        StatusLine { message: root.status != "" ? root.status : root.sample_index == 0 ? "Озвучивание работает на компьютере." : "Пример не заменяет ваш текст. Вернуться к нему можно кнопкой «Мой текст»."; active: root.busy; }
+        HorizontalLayout {
+            spacing: 8px;
+            if root.show_voice_options : ToolAction { label: "Сохранить голос"; enabled: !root.busy; clicked => { root.save_options(); } }
+            Rectangle { horizontal-stretch: 1; }
+            if !root.busy : ToolAction { label: root.sample_index == 0 ? "Озвучить" : "Прослушать пример"; primary: true; enabled: root.speech_input != ""; clicked => { root.speak(); } }
+            if root.busy : ToolAction { label: "Остановить"; primary: true; clicked => { root.stop(); } }
+        }
+    }
+}

@@ -1,0 +1,519 @@
+//! Application completion boundary shared by dictation and Audio Rewind.
+//! Owns state transitions, processing, output and history, without window dependencies.
+use crate::{context::ActiveAppContext, coordinator};
+use molvi_core::{
+    session::{SessionState, SessionTicket},
+    storage::NewHistoryEntry,
+    target::TargetWindow,
+    HistoryStore, LocalEngine,
+};
+use std::sync::Arc;
+
+pub struct ApplicationCoordinator {
+    pub history: Arc<HistoryStore>,
+    pub local: Arc<Option<LocalEngine>>,
+}
+
+pub struct Completion {
+    pub message: String,
+    pub success: bool,
+}
+
+impl ApplicationCoordinator {
+    pub async fn complete_audio(
+        &self,
+        ticket: &SessionTicket,
+        samples: Vec<f32>,
+        mode: &str,
+        context: &ActiveAppContext,
+        target: TargetWindow,
+    ) -> Option<Completion> {
+        if !ticket.transition(SessionState::Transcribing) {
+            return None;
+        }
+        let sample_count = samples.len();
+        let result = self.run(ticket, samples, mode, context, target).await;
+        if !ticket.is_current() {
+            return None;
+        }
+        let completion = match result {
+            Ok(completion) => completion,
+            Err(error) => {
+                // Preflight rejects and cancelled sessions do not create empty history entries.
+                if sample_count >= 4000 && !error.is::<coordinator::NoSpeech>() {
+                    let metadata = molvi_core::storage::HistoryMetadata {
+                        local_only: ticket.scenario.as_ref().is_some_and(|s| s.local_only),
+                        scene: ticket
+                            .scenario
+                            .as_ref()
+                            .map(|s| s.name.clone())
+                            .unwrap_or_default(),
+                        error: error.to_string().chars().take(500).collect(),
+                        ..Default::default()
+                    };
+                    if let Err(history_error) = self.history.record(
+                        ticket.settings.history_enabled,
+                        NewHistoryEntry {
+                            raw_text: "",
+                            final_text: "",
+                            mode,
+                            target_app: &context.process_name,
+                            duration_seconds: sample_count as f32
+                                / molvi_core::TARGET_SAMPLE_RATE as f32,
+                            outcome: "Ошибка обработки",
+                        },
+                        &metadata,
+                    ) {
+                        tracing::warn!("Failed to record processing failure: {history_error}");
+                    }
+                }
+                Completion {
+                    message: format!("Ошибка: {error}"),
+                    success: false,
+                }
+            }
+        };
+        if !ticket.transition(if completion.success {
+            SessionState::Complete
+        } else {
+            SessionState::Error
+        }) {
+            return None;
+        }
+        Some(completion)
+    }
+
+    async fn run(
+        &self,
+        ticket: &SessionTicket,
+        samples: Vec<f32>,
+        mode: &str,
+        context: &ActiveAppContext,
+        target: TargetWindow,
+    ) -> anyhow::Result<Completion> {
+        anyhow::ensure!(
+            samples.len() >= 4000,
+            "Недостаточно звука для распознавания. Нужен фрагмент длиннее четверти секунды."
+        );
+        let duration = samples.len() as f32 / molvi_core::TARGET_SAMPLE_RATE as f32;
+        let mut window_context = context.window_snapshot().await;
+        let mut profile_name = "General".to_string();
+        window_context.profile = if ticket.settings.context_app
+            && !molvi_core::context::excluded(&ticket.settings, &context.process_name)
+        {
+            let rules = molvi_core::app_profile::parse_rules(&ticket.settings.app_rules)?;
+            let (family, style) = molvi_core::app_profile::resolve(
+                &rules,
+                &context.process_name,
+                (ticket.settings.context_title && ticket.settings.context_title_cloud)
+                    .then_some(window_context.title.as_str()),
+                None,
+            );
+            profile_name = format!("{family:?}");
+            format!("{} {}", family.guidance(), style)
+        } else {
+            String::new()
+        };
+        let context_diagnostic = window_context.diagnostic.clone();
+        let transcript = match coordinator::process(
+            ticket,
+            samples,
+            mode,
+            crate::context::AppCategory::General.prompt_guidance(),
+            self.local.clone(),
+            coordinator::Vocabulary::ForApplication(&self.history, &context.process_name),
+            window_context,
+        )
+        .await
+        {
+            Ok(transcript) => transcript,
+            Err(error) => {
+                if let Some(retained) = error.downcast_ref::<coordinator::RecognizedText>() {
+                    anyhow::ensure!(ticket.is_current(), "Операция отменена");
+                    return Ok(self.retain_processing_failure(
+                        ticket,
+                        retained,
+                        mode,
+                        &context.process_name,
+                        duration,
+                        &profile_name,
+                    ));
+                }
+                return Err(error);
+            }
+        };
+        // Even a declined or failed launch is a command, never text for the
+        // clipboard, history, cloud LLM or the repeat-paste buffer.
+        if let Some(command) = transcript.windows_command {
+            return Ok(crate::windows_commands::execute(ticket.clone(), command).await);
+        }
+        anyhow::ensure!(
+            ticket.transition(SessionState::Outputting),
+            "Операция отменена"
+        );
+        let output = molvi_core::output::deliver(
+            &transcript.text,
+            ticket.settings.output_mode,
+            ticket.settings.keep_clipboard,
+            target,
+        )
+        .await;
+        tracing::info!(result = ?output, target_process = target.process_id(), "Dictation output completed");
+        let completion = self.finish_output(
+            ticket,
+            transcript,
+            output,
+            mode,
+            &context.process_name,
+            duration,
+            &profile_name,
+        );
+        if !context_diagnostic.is_empty() {
+            tracing::info!(diagnostic=%context_diagnostic,"Window context completed");
+        }
+        Ok(completion)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_output(
+        &self,
+        ticket: &SessionTicket,
+        transcript: coordinator::Transcript,
+        output: anyhow::Result<molvi_core::output::OutputResult>,
+        mode: &str,
+        app: &str,
+        duration: f32,
+        profile_name: &str,
+    ) -> Completion {
+        let outcome = match &output {
+            Ok(molvi_core::output::OutputResult::InputSent) => "Ввод отправлен",
+            Ok(molvi_core::output::OutputResult::Copied) => "Скопировано",
+            Ok(molvi_core::output::OutputResult::CopiedFallback(_)) => "Требуется ручная вставка",
+            Ok(molvi_core::output::OutputResult::PartiallyInserted { .. }) => "Частичная вставка",
+            Err(_) => "Ошибка вывода",
+        };
+        let mut output_detail = match &output {
+            Ok(molvi_core::output::OutputResult::CopiedFallback(reason))
+            | Ok(molvi_core::output::OutputResult::PartiallyInserted { reason, .. }) => {
+                reason.clone()
+            }
+            Err(error) => error.to_string(),
+            _ => String::new(),
+        };
+        let mut completion = match &output {
+            Ok(molvi_core::output::OutputResult::CopiedFallback(reason)) => Completion {
+                message: format!("{reason}\n{}", transcript.text),
+                success: false,
+            },
+            Ok(molvi_core::output::OutputResult::PartiallyInserted { reason, .. }) => Completion {
+                message: format!("{reason}\n{}", transcript.text),
+                success: false,
+            },
+            Ok(_) => Completion {
+                message: transcript.text.clone(),
+                success: true,
+            },
+            Err(error) => Completion {
+                message: format!("Ошибка вставки: {error}\n{}", transcript.text),
+                success: false,
+            },
+        };
+        let fallback_outcome;
+        let outcome = if let Some(failure) = transcript.fallback {
+            let reason = failure.label();
+            let status = match &output {
+                Ok(molvi_core::output::OutputResult::Copied) => "Оригинал в буфере",
+                Ok(molvi_core::output::OutputResult::InputSent) => "Отправлен оригинал",
+                _ => outcome,
+            };
+            fallback_outcome = format!("{reason} · {status}");
+            if output_detail.is_empty() {
+                output_detail = reason.to_string();
+            } else {
+                output_detail = format!("{reason}. {output_detail}");
+            }
+            // Force a visible warning even if the draft was folded. Only the
+            // untouched speech goes into delivery, repeat paste and history.
+            completion.message = format!("{fallback_outcome}\n{}", completion.message);
+            completion.success = false;
+            fallback_outcome.as_str()
+        } else {
+            outcome
+        };
+        crate::recovery::remember(
+            &transcript.text,
+            outcome,
+            match &output {
+                Ok(molvi_core::output::OutputResult::PartiallyInserted { .. }) => {
+                    crate::recovery::Delivery::Partial
+                }
+                _ if completion.success => crate::recovery::Delivery::Complete,
+                _ => crate::recovery::Delivery::Failed,
+            },
+            app,
+            ticket.scenario.as_ref().is_some_and(|s| s.local_only),
+        );
+        let metadata = molvi_core::storage::HistoryMetadata {
+            local_only: ticket.scenario.as_ref().is_some_and(|s| s.local_only),
+            stt_provider: transcript.stt_provider,
+            llm_provider: transcript.llm_provider,
+            profile: profile_name.into(),
+            scene: ticket
+                .scenario
+                .as_ref()
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| "Legacy".into()),
+            error: output_detail,
+        };
+        if let Err(error) = self.history.record(
+            ticket.settings.history_enabled,
+            NewHistoryEntry {
+                raw_text: &transcript.raw,
+                final_text: &transcript.text,
+                mode,
+                target_app: app,
+                duration_seconds: duration,
+                outcome,
+            },
+            &metadata,
+        ) {
+            tracing::error!("History write failed: {error}");
+            completion.message = format!(
+                "{}\nНе удалось сохранить историю: {error}",
+                completion.message
+            );
+        }
+        completion
+    }
+
+    /// No clipboard or target-window side effects on non-recoverable failures. Keep
+    /// raw STT recoverable in history (when enabled) and in the result message.
+    fn retain_processing_failure(
+        &self,
+        ticket: &SessionTicket,
+        retained: &coordinator::RecognizedText,
+        mode: &str,
+        app: &str,
+        duration: f32,
+        profile: &str,
+    ) -> Completion {
+        let outcome = "Ошибка обработки; распознавание сохранено";
+        let metadata = molvi_core::storage::HistoryMetadata {
+            local_only: ticket.scenario.as_ref().is_some_and(|s| s.local_only),
+            stt_provider: retained.stt_provider.clone(),
+            profile: profile.into(),
+            scene: ticket
+                .scenario
+                .as_ref()
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| "Legacy".into()),
+            error: outcome.into(),
+            ..Default::default()
+        };
+        crate::recovery::remember(
+            &retained.raw,
+            "Обработка не завершена",
+            crate::recovery::Delivery::Failed,
+            app,
+            ticket.scenario.as_ref().is_some_and(|s| s.local_only),
+        );
+        let saved = self.history.record(
+            ticket.settings.history_enabled,
+            NewHistoryEntry {
+                raw_text: &retained.raw,
+                final_text: &retained.raw,
+                mode,
+                target_app: app,
+                duration_seconds: duration,
+                outcome,
+            },
+            &metadata,
+        );
+        let mut message = format!(
+            "Речь распознана, но последующая обработка не завершена. Проверьте настройки обработки/LLM. Автоматическая вставка не выполнена.\n{}",
+            retained.raw,
+        );
+        if let Err(error) = saved {
+            tracing::error!("Failed to retain recognized text: {error}");
+            message.push_str(
+                "\nНе удалось сохранить историю. Скопируйте исходный текст из этого сообщения.",
+            );
+        } else if ticket.settings.history_enabled {
+            message.push_str("\nИсходный текст сохранён в истории.");
+        }
+        Completion {
+            message,
+            success: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn muted_dictation_skips_providers_output_and_history_and_allows_retry() {
+        let service = ApplicationCoordinator {
+            history: Arc::new(HistoryStore::open_in_memory().unwrap()),
+            local: Arc::new(None),
+        };
+        let sessions = molvi_core::session::SessionCoordinator::default();
+        let ticket = sessions.begin(molvi_core::Settings::default()).unwrap();
+        assert!(ticket.transition(SessionState::Stopping));
+        let context = ActiveAppContext::for_process(0);
+        let result = service
+            .complete_audio(
+                &ticket,
+                vec![0.0; 16000],
+                "RU",
+                &context,
+                TargetWindow::default(),
+            )
+            .await
+            .unwrap();
+        assert!(!result.success);
+        assert!(result.message.contains("Речь не обнаружена"));
+        assert!(service.history.get_recent(1).unwrap().is_empty());
+        assert!(sessions.begin(molvi_core::Settings::default()).is_some());
+    }
+
+    #[test]
+    fn failed_transform_delivers_raw_once_with_visible_status_and_respects_history() {
+        use coordinator::ProcessingFailure::*;
+        use molvi_core::output::OutputResult;
+        for (stage, output, status, enabled) in [
+            (
+                Translation,
+                OutputResult::InputSent,
+                "Отправлен оригинал",
+                true,
+            ),
+            (Editing, OutputResult::Copied, "Оригинал в буфере", false),
+            (
+                Editing,
+                OutputResult::CopiedFallback("Вставьте вручную".into()),
+                "Требуется ручная вставка",
+                true,
+            ),
+        ] {
+            let service = ApplicationCoordinator {
+                history: Arc::new(HistoryStore::open_in_memory().unwrap()),
+                local: Arc::new(None),
+            };
+            let sessions = molvi_core::session::SessionCoordinator::default();
+            let ticket = sessions
+                .begin(molvi_core::Settings {
+                    history_enabled: enabled,
+                    ..Default::default()
+                })
+                .unwrap();
+            let raw = "Письмо для коллег
+без изменений";
+            let result = service.finish_output(
+                &ticket,
+                coordinator::Transcript {
+                    fallback: Some(stage),
+                    windows_command: None,
+                    raw: raw.into(),
+                    text: raw.into(),
+                    llm_provider: String::new(),
+                    stt_provider: "GigaAM".into(),
+                },
+                Ok(output),
+                "RU",
+                "test",
+                1.0,
+                "General",
+            );
+            assert!(!result.success);
+            assert!(result.message.starts_with(stage.label()));
+            assert!(result.message.contains(status));
+            assert!(result.message.ends_with(raw));
+            let entries = service.history.get_recent(10).unwrap();
+            assert_eq!(entries.len(), usize::from(enabled));
+            if let Some(entry) = entries.first() {
+                assert_eq!(entry.raw_text, raw);
+                assert_eq!(entry.final_text, raw);
+                assert!(entry.metadata.error.starts_with(stage.label()));
+            }
+        }
+    }
+
+    #[test]
+    fn failed_processing_keeps_raw_history_and_reports_failure_without_delivery() {
+        let coordinator = ApplicationCoordinator {
+            history: Arc::new(HistoryStore::open_in_memory().unwrap()),
+            local: Arc::new(None),
+        };
+        let sessions = molvi_core::session::SessionCoordinator::default();
+        let settings = molvi_core::Settings {
+            history_enabled: true,
+            ..Default::default()
+        };
+        let ticket = sessions.begin(settings).unwrap();
+        let retained = coordinator::RecognizedText {
+            raw: "ну как бы исходный текст".into(),
+            stt_provider: "GigaAM".into(),
+        };
+        let completion =
+            coordinator.retain_processing_failure(&ticket, &retained, "RU", "test", 1.0, "General");
+        assert!(!completion.success);
+        assert!(completion.message.contains(&retained.raw));
+        let history = coordinator.history.get_recent(10).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].raw_text, retained.raw);
+        assert_eq!(history[0].final_text, retained.raw);
+        assert!(!history[0].metadata.error.is_empty());
+    }
+
+    #[test]
+    fn failed_processing_respects_disabled_history_but_exposes_recovery_text() {
+        let coordinator = ApplicationCoordinator {
+            history: Arc::new(HistoryStore::open_in_memory().unwrap()),
+            local: Arc::new(None),
+        };
+        let sessions = molvi_core::session::SessionCoordinator::default();
+        let settings = molvi_core::Settings {
+            history_enabled: false,
+            ..Default::default()
+        };
+        let ticket = sessions.begin(settings).unwrap();
+        let retained = coordinator::RecognizedText {
+            raw: "исходный текст".into(),
+            stt_provider: "GigaAM".into(),
+        };
+        let completion =
+            coordinator.retain_processing_failure(&ticket, &retained, "RU", "test", 1.0, "General");
+        assert!(!completion.success);
+        assert!(completion.message.contains(&retained.raw));
+        assert!(coordinator.history.get_recent(10).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn short_audio_fails_without_model_output_or_history_and_allows_retry() {
+        let coordinator = ApplicationCoordinator {
+            history: Arc::new(HistoryStore::open_in_memory().unwrap()),
+            local: Arc::new(None),
+        };
+        let sessions = molvi_core::session::SessionCoordinator::default();
+        let ticket = sessions.begin(molvi_core::Settings::default()).unwrap();
+        assert!(ticket.transition(SessionState::Stopping));
+        let context = ActiveAppContext {
+            snapshot: None,
+            process_name: "test".into(),
+            category: crate::context::AppCategory::General,
+        };
+        let result = coordinator
+            .complete_audio(&ticket, vec![], "RAW", &context, TargetWindow::default())
+            .await
+            .unwrap();
+        assert!(!result.success);
+        assert_eq!(ticket.state(), Some(SessionState::Error));
+        assert!(sessions.begin(molvi_core::Settings::default()).is_some());
+        assert!(coordinator
+            .complete_audio(&ticket, vec![], "RAW", &context, TargetWindow::default())
+            .await
+            .is_none());
+    }
+}

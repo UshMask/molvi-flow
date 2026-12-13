@@ -1,0 +1,105 @@
+export global SettingsColors {
+    out property <color> sidebar: #14181c;
+    out property <color> page: #1a1f24;
+    out property <color> surface: #20262c;
+    out property <color> raised: #2a3138;
+    out property <color> border: #363e46;
+    out property <color> text: #f0f3f5;
+    out property <color> secondary: #b7c1ca;
+    out property <color> muted: #a1adb8;
+    out property <color> accent: #73e5b1;
+    out property <color> active: #253b34;
+}
+
+export component SettingsAction inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> primary: false;
+    in property <bool> navigation: false;
+    in property <bool> selected: false;
+    callback clicked();
+
+    min-height: 36px;
+    min-width: action-text.preferred-width + 28px;
+    border-radius: 8px;
+    border-width: keys.has-focus || !navigation ? 1px : 0px;
+    border-color: keys.has-focus ? SettingsColors.accent : primary ? transparent : SettingsColors.border;
+    background: primary ? (touch.pressed ? #5ace9a : touch.has-hover ? #8decc3 : SettingsColors.accent)
+        : selected ? SettingsColors.active
+        : touch.has-hover || keys.has-focus ? SettingsColors.raised
+        : navigation ? transparent : SettingsColors.surface;
+
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    opacity: root.enabled ? 1 : 0.48;
+    forward-focus: keys;
+
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if navigation && selected : Rectangle {
+        width: 3px;
+        height: 16px;
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        background: SettingsColors.accent;
+        border-radius: 2px;
+    }
+
+    action-text := Text {
+        x: 14px;
+        width: parent.width - 28px;
+        height: parent.height;
+        text: root.label;
+        color: root.primary ? #10271d : root.selected ? SettingsColors.accent
+            : root.navigation ? SettingsColors.secondary : SettingsColors.text;
+        font-size: 13px;
+        font-weight: root.primary || root.selected ? 650 : 500;
+        horizontal-alignment: root.navigation ? left : center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+}
+
+export component SettingsCard inherits Rectangle {
+    background: SettingsColors.surface;
+    border-width: 1px;
+    border-color: SettingsColors.border;
+    border-radius: 12px;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        @children
+    }
+}
+
+export component SettingsField inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 16px;
+    min-height: 36px;
+
+    Text {
+        text: root.label;
+        color: SettingsColors.text;
+        font-size: 14px;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+    }
+    @children
+}

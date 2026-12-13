@@ -1,0 +1,98 @@
+import { ToolWindow, ToolAction, WindowHeading, SectionLabel, StatusLine } from "tool-window.slint";
+import { SettingsCard, SettingsColors } from "settings-controls.slint";
+import { LineEdit, TextEdit } from "editors.slint";
+import { CheckBox, ScrollView, ComboBox } from "std-widgets.slint";
+component PermissionRow inherits HorizontalLayout {
+    in property <string> label;
+    in-out property <bool> collect;
+    in-out property <bool> cloud;
+    spacing: 12px;
+    CheckBox { text: root.label; horizontal-stretch: 1; checked <=> root.collect; }
+    CheckBox { text: "В облако"; width: 110px; accessible-label: root.label + " — отправка в облако"; checked <=> root.cloud; }
+}
+
+export component ContextWindow inherits ToolWindow {
+    title: "Контекст и приватность — Molvi Flow";
+    width: 660px; height: 650px;
+    in-out property <bool> cloud-app: false;
+    in-out property <bool> collect-app: false;
+    in-out property <string> app-rules;
+    in-out property <string> app-name;
+    in-out property <string> app-style;
+    in-out property <int> family-index;
+    in-out property <[string]> profiles;
+    in-out property <int> profile-index;
+    in-out property <bool> advanced;
+    callback select-profile(int);
+    callback update-profile(bool);
+    in-out property <bool> collect-ocr: false;
+    in-out property <bool> cloud-ocr: false;
+    in-out property <bool> collect-title: false;
+    in-out property <bool> collect-text: false;
+    in-out property <bool> collect-selection: false;
+    in-out property <bool> cloud-title: false;
+    in-out property <bool> cloud-text: false;
+    in-out property <bool> cloud-selection: false;
+    in-out property <string> excluded;
+    in-out property <string> status;
+    callback save();
+    VerticalLayout {
+        padding: 20px; spacing: 12px;
+        WindowHeading { text: "Контекст и приватность"; }
+        ScrollView {
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
+                alignment: start; spacing: 12px;
+                SettingsCard {
+                    SectionLabel { text: "Источники контекста"; }
+                    Text { text: "Сбор и передача в облако разрешаются независимо. Содержимое окон не записывается в историю."; wrap: word-wrap; color: SettingsColors.secondary; }
+                    PermissionRow { label: "Заголовок окна"; collect <=> root.collect-title; cloud <=> root.cloud-title; }
+                    PermissionRow { label: "Доступный текст окна"; collect <=> root.collect-text; cloud <=> root.cloud-text; }
+                    PermissionRow { label: "Выделение через UI Automation"; collect <=> root.collect-selection; cloud <=> root.cloud-selection; }
+                    PermissionRow { label: "Локальный OCR окна"; collect <=> root.collect-ocr; cloud <=> root.cloud-ocr; }
+                    PermissionRow { label: "Стиль по приложению"; collect <=> root.collect-app; cloud <=> root.cloud-app; }
+                }
+                SettingsCard {
+                    SectionLabel { text: "Исключения и правила приложений"; }
+                    LineEdit { text <=> root.excluded; placeholder-text: "Исключённые приложения: password.exe; private.exe"; }
+                    Text { text: "UI Automation может вернуть неполный текст или отказать в доступе. UI Automation пропускает парольные и скрытые элементы. OCR читает изображение окна, включая видимые секреты; включайте только для доверенных приложений. Изображение не сохраняется и не отправляется."; wrap: word-wrap; color: SettingsColors.secondary; }
+                }
+                SettingsCard {
+                    SectionLabel { text: "Оформление текста в приложениях"; }
+                    Text {
+                        text: !root.collect-app ? "Включите «Стиль по приложению». MolviFlow распознаёт почту, чаты, документы и редакторы кода. Здесь можно уточнить стиль."
+                            : root.cloud-app ? "Стиль применяется при обработке ИИ. Вы разрешили передавать стиль и свои инструкции облачной модели."
+                            : "Стиль применяется только при обработке локальной моделью ИИ. Для облачной модели разрешите передачу стиля выше.";
+                        wrap: word-wrap; color: SettingsColors.secondary;
+                    }
+                    ComboBox {
+                        model: root.profiles; current-index <=> root.profile-index;
+                        selected(value) => { root.select-profile(self.current-index); }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit { text <=> root.app-name; placeholder-text: "Например, Telegram.exe"; horizontal-stretch: 1; }
+                        ComboBox {
+                            model: ["Общий стиль", "Личный чат", "Рабочий чат", "Письмо", "Документ", "Задача", "Разработка", "Поддержка", "Публикация"];
+                            current-index <=> root.family-index; width: 210px;
+                        }
+                    }
+                    LineEdit { text <=> root.app-style; placeholder-text: "Дополнительно, например «Сохраняй обращение на вы»"; }
+                    HorizontalLayout {
+                        spacing: 8px; alignment: start;
+                        ToolAction { label: "Записать в список"; clicked => { root.update-profile(false); } }
+                        ToolAction { label: "Убрать из списка"; enabled: root.profile-index > 0; clicked => { root.update-profile(true); } }
+                    }
+                    CheckBox { text: "Правила JSON и сценарии"; checked <=> root.advanced; }
+                    if root.advanced : Text { text: "Поля process, family, style, scenario (ID сценария для процесса). Семейства email, work_chat, personal_chat, document, project_management, developer, support, social, general. Первое совпадение важнее встроенных правил. Домены автоматически не читаются."; wrap: word-wrap; color: SettingsColors.secondary; }
+                    if root.advanced : TextEdit { text <=> root.app-rules; height: 90px; }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            StatusLine { message: root.status; }
+            ToolAction { label: "Сохранить"; primary: true; clicked => { root.save(); } }
+        }
+    }
+}

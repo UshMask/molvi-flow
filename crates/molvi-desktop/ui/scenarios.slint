@@ -1,0 +1,73 @@
+import { ToolWindow, ToolAction, WindowHeading, SectionLabel, StatusLine } from "tool-window.slint";
+import { SettingsCard } from "settings-controls.slint";
+import { LineEdit } from "editors.slint";
+import { ScrollView, ComboBox, CheckBox } from "std-widgets.slint";
+
+export component ScenariosWindow inherits ToolWindow {
+    title: "Сценарии — Molvi Flow";
+    width: 640px;
+    height: 544px;
+    in-out property <[string]> names;
+    in-out property <int> selected-index: 0;
+    in-out property <string> scenario-name;
+    in-out property <bool> local-only;
+    in-out property <bool> rules;
+    in-out property <bool> polish;
+    in-out property <bool> translate;
+    in-out property <int> order-index;
+    in-out property <string> file-path;
+    in-out property <string> status;
+    callback choose(int);
+    callback apply();
+    callback save(bool);
+    callback delete();
+    callback import-file();
+    callback export-file();
+    callback use-settings();
+
+    VerticalLayout {
+        padding: 20px; spacing: 12px;
+        WindowHeading { text: "Сценарии"; }
+        ComboBox { model: root.names; current-index <=> root.selected-index; selected(value) => { root.choose(self.current-index); } }
+        HorizontalLayout {
+            spacing: 8px; alignment: start;
+            ToolAction { label: "Применить"; primary: true; clicked => { root.apply(); } }
+            ToolAction { label: "Использовать общие настройки"; clicked => { root.use-settings(); } }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
+                alignment: start; spacing: 10px;
+                SettingsCard {
+                    SectionLabel { text: "Этапы обработки"; }
+                    LineEdit { text <=> root.scenario-name; placeholder-text: "Название сценария"; }
+                    CheckBox { text: "Без облачных запросов"; checked <=> root.local-only; }
+                    HorizontalLayout {
+                        spacing: 12px; alignment: start;
+                        CheckBox { text: "Правила текста"; checked <=> root.rules; }
+                        CheckBox { text: "Редактирование с ИИ"; checked <=> root.polish; }
+                        CheckBox { text: "Перевод"; checked <=> root.translate; }
+                    }
+                    ComboBox {
+                        model: ["Правила → ИИ → Перевод", "Правила → Перевод → ИИ", "ИИ → Правила → Перевод", "ИИ → Перевод → Правила", "Перевод → Правила → ИИ", "Перевод → ИИ → Правила"];
+                        current-index <=> root.order-index;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px; alignment: start;
+                        ToolAction { label: "Сохранить"; clicked => { root.save(false); } }
+                        ToolAction { label: "Сохранить копию"; clicked => { root.save(true); } }
+                        ToolAction { label: "Удалить"; clicked => { root.delete(); } }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit { horizontal-stretch: 1; text <=> root.file-path; placeholder-text: "Путь к файлу .json"; }
+                    ToolAction { label: "Импорт"; clicked => { root.import-file(); } }
+                    ToolAction { label: "Экспорт"; clicked => { root.export-file(); } }
+                }
+            }
+        }
+        if root.status != "" : StatusLine { message: root.status; }
+    }
+}

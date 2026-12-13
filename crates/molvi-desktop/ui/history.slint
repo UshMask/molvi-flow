@@ -1,0 +1,251 @@
+import { ToolWindow, ToolAction, WindowHeading, SectionLabel, StatusLine } from "tool-window.slint";
+import { SettingsCard, SettingsColors } from "settings-controls.slint";
+import { LineEdit, TextEdit } from "editors.slint";
+import { ActionArea } from "action-area.slint";
+import { ListView, CheckBox } from "std-widgets.slint";
+
+export struct HistoryRecord {
+    id: string,
+    timestamp: string,
+    mode: string,
+    target_app: string,
+    raw_text: string,
+    final_text: string,
+    duration: string,
+    output_outcome: string,
+    metadata: string,
+    favorite: bool,
+    local-only: bool,
+    scene: string,
+}
+
+export component HistoryWindow inherits ToolWindow {
+    in-out property <string> search-query;
+    in-out property <string> application-filter;
+    in-out property <string> date-filter;
+    in-out property <bool> favorites-only;
+    in-out property <[HistoryRecord]> records: [];
+    in-out property <HistoryRecord> selected-record;
+    in-out property <string> status-message;
+    in-out property <int> limit: 60;
+    in-out property <bool> more-available;
+    in-out property <bool> confirm-delete;
+    in-out property <bool> editing;
+    in-out property <bool> automatic;
+    in-out property <bool> processing;
+    in-out property <bool> exporting;
+    in-out property <int> generation;
+    in-out property <string> draft;
+    in-out property <string> learn-from;
+    in-out property <string> learn-to;
+    in-out property <string> learn-app;
+    in-out property <int> learn-count;
+    private property <bool> compare;
+    private property <string> action;
+    private property <bool> locked: root.editing || root.processing || root.confirm-delete || root.action != "";
+
+    callback search-changed();
+    callback select-record(HistoryRecord);
+    callback copy-record(string);
+    callback prepare-paste(string);
+    callback delete-record();
+    callback toggle-favorite();
+    callback export-history();
+    callback refresh-history();
+    callback save-edit();
+    callback process-record(bool);
+    callback learn(string);
+    callback close-window();
+
+    select-record(row) => {
+        root.generation += 1;
+        root.processing = false;
+        root.editing = false;
+        root.automatic = false;
+        root.confirm-delete = false;
+        root.learn-from = "";
+        root.learn-to = "";
+        root.learn-app = "";
+        root.learn-count = 0;
+        root.status-message = "";
+        root.action = "";
+        root.selected-record = row;
+        root.draft = row.final-text;
+    }
+
+    title: "История диктовок и переводов — Molvi Flow";
+    width: 940px;
+    height: 592px;
+
+    VerticalLayout {
+        padding: 18px; spacing: 12px;
+        HorizontalLayout {
+            spacing: 12px;
+            WindowHeading { text: "История диктовок"; horizontal-stretch: 1; }
+            CheckBox {
+                text: "Только избранное";
+                enabled: !root.locked;
+                checked <=> root.favorites-only;
+                toggled => { root.search-changed(); }
+            }
+            ToolAction { label: "Закрыть"; enabled: !root.editing; clicked => { root.close-window(); } }
+        }
+        HorizontalLayout {
+            spacing: 12px; vertical-stretch: 1;
+            VerticalLayout {
+                width: 290px;
+                spacing: 8px;
+                LineEdit {
+                    enabled: !root.locked;
+                    text <=> root.search-query;
+                    placeholder-text: "Поиск по тексту…";
+                    edited => { root.search-changed(); }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    LineEdit {
+                        enabled: !root.locked;
+                        text <=> root.application-filter;
+                        placeholder-text: "Приложение";
+                        edited => { root.search-changed(); }
+                    }
+                    LineEdit {
+                        enabled: !root.locked;
+                        text <=> root.date-filter;
+                        placeholder-text: "ГГГГ-ММ-ДД";
+                        edited => { root.search-changed(); }
+                    }
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for item in root.records : ActionArea {
+                        height: 62px;
+                        enabled: !root.locked;
+                        clicked => { root.select-record(item); }
+                        Rectangle {
+                            y: 1px; height: parent.height - 2px;
+                            border-radius: 8px;
+                            background: root.selected-record.id == item.id ? SettingsColors.active : SettingsColors.surface;
+                            border-width: 1px;
+                            border-color: root.selected-record.id == item.id ? SettingsColors.accent : SettingsColors.border;
+                            VerticalLayout {
+                                padding-left: 10px; padding-right: 10px; spacing: 3px;
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text { text: (item.favorite ? "★ " : "") + item.timestamp; color: item.favorite ? SettingsColors.accent : SettingsColors.secondary; font-size: 11px; }
+                                    Text { text: item.target-app != "" ? item.target-app : item.mode; color: SettingsColors.accent; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; font-size: 11px; }
+                                }
+                                Text { text: item.final-text; height: 20px; color: SettingsColors.text; overflow: elide; }
+                            }
+                        }
+                    }
+                }
+                if root.more-available : ToolAction {
+                    label: "Показать ещё"; enabled: !root.locked;
+                    clicked => { root.limit += 60; root.refresh-history(); }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    ToolAction {
+                        label: "Экспорт по фильтру";
+                        enabled: !root.locked && !root.exporting && root.records.length > 0;
+                        clicked => { root.export-history(); }
+                    }
+                    ToolAction { label: "Обновить"; enabled: !root.locked; clicked => { root.refresh-history(); } }
+                }
+            }
+            SettingsCard {
+                horizontal-stretch: 1;
+                if root.records.length == 0 : Text {
+                    text: root.search-query == "" && root.application-filter == "" && root.date-filter == "" && !root.favorites-only ? "История пока пуста" : "По этим фильтрам ничего не найдено";
+                    color: SettingsColors.secondary; wrap: word-wrap;
+                    vertical-alignment: center; horizontal-alignment: center; vertical-stretch: 1;
+                }
+                if root.records.length > 0 : VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        SectionLabel { text: root.selected-record.timestamp + " UTC"; horizontal-stretch: 1; vertical-alignment: center; }
+                        CheckBox { text: "Сравнить"; checked <=> root.compare; }
+                        ToolAction {
+                            label: root.selected-record.favorite ? "★ В избранном" : "☆ В избранное";
+                            selected: root.selected-record.favorite;
+                            enabled: !root.locked;
+                            clicked => { root.toggle-favorite(); }
+                        }
+                    }
+                    if root.compare : HorizontalLayout {
+                        spacing: 8px;
+                        SectionLabel { text: "Распознано"; horizontal-stretch: 1; vertical-alignment: center; }
+                        ToolAction { label: "Копировать исходник"; clicked => { root.copy-record(root.selected-record.raw-text); } }
+                    }
+                    if root.compare : TextEdit { text: root.selected-record.raw-text; read-only: true; vertical-stretch: 1; }
+                    if root.compare || root.editing : SectionLabel { text: root.editing ? "Черновик" : "Итог"; }
+                    TextEdit { text <=> root.draft; read-only: !root.editing; vertical-stretch: 1; }
+                    if !root.editing && root.selected-record.metadata != "" : Text { text: root.selected-record.metadata; color: SettingsColors.secondary; wrap: word-wrap; font-size: 12px; }
+                    Text { text: root.selected-record.mode + "  " + root.selected-record.target-app + "  " + root.selected-record.duration + "  " + root.selected-record.output-outcome; color: SettingsColors.secondary; overflow: elide; }
+                    if root.confirm-delete : HorizontalLayout {
+                        spacing: 8px;
+                        SectionLabel { text: "Удалить эту запись безвозвратно?"; horizontal-stretch: 1; vertical-alignment: center; }
+                        ToolAction { label: "Отмена"; clicked => { root.confirm-delete = false; } }
+                        ToolAction { label: "Да, удалить"; clicked => { root.delete-record(); } }
+                    }
+                    if root.action != "" : VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: (root.action == "translate" ? "Отправить итог для перевода" : "Отправить исходник для обработки") + " выбранной модели? При облачной настройке текст покинет устройство.";
+                            wrap: word-wrap;
+                            color: SettingsColors.text;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px; alignment: end;
+                            ToolAction { label: "Отмена"; clicked => { root.action = ""; } }
+                            ToolAction { label: "Продолжить"; primary: true; clicked => { root.process-record(root.action == "translate"); root.action = ""; } }
+                        }
+                    }
+                    if root.processing : ToolAction { label: "Вернуться к записи"; clicked => { root.select-record(root.selected-record); } }
+                    if root.editing : HorizontalLayout {
+                        spacing: 8px; alignment: end;
+                        ToolAction { label: "Отмена"; clicked => { root.select-record(root.selected-record); } }
+                        ToolAction { label: "Копировать"; enabled: root.draft != ""; clicked => { root.copy-record(root.draft); } }
+                        ToolAction { label: "Сохранить итог"; primary: true; enabled: root.draft != "" && root.draft != root.selected-record.final-text; clicked => { root.save-edit(); } }
+                    }
+                    if !root.locked : VerticalLayout {
+                        spacing: 8px;
+                        if root.learn-from == "" : HorizontalLayout {
+                            spacing: 8px; alignment: start;
+                            ToolAction { label: "Исправить"; clicked => { root.editing = true; root.status-message = "После правки одного термина можно добавить замену в словарь."; } }
+                            ToolAction { label: "Обработать исходник"; enabled: root.selected-record.raw-text != ""; clicked => { root.action = "polish"; } }
+                            ToolAction { label: "Перевести итог"; enabled: root.draft != ""; clicked => { root.action = "translate"; } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            if root.learn-from == "" : ToolAction { label: "Удалить"; clicked => { root.confirm-delete = true; } }
+                            Rectangle { horizontal-stretch: 1; }
+                            ToolAction { label: "Вставить…"; enabled: root.draft != ""; clicked => { root.prepare-paste(root.draft); } }
+                            ToolAction { label: "Копировать"; enabled: root.draft != ""; primary: true; clicked => { root.copy-record(root.draft); } }
+                        }
+                    }
+                }
+            }
+        }
+        if root.learn-from != "" : VerticalLayout {
+            spacing: 6px;
+            if root.learn-count > 1 : Text {
+                text: "Эта правка повторяется. Записей с такой заменой в том же приложении — " + root.learn-count + ".";
+                color: SettingsColors.accent; wrap: word-wrap;
+            }
+            Text { text: "Добавить в словарь «" + root.learn-from + "» → «" + root.learn-to + "»?"; color: SettingsColors.text; wrap: word-wrap; }
+            Text { text: "Словарь хранится отдельно от истории. При разрешённой передаче он может использоваться облачным ИИ."; color: SettingsColors.secondary; wrap: word-wrap; font-size: 12px; }
+            HorizontalLayout {
+                spacing: 8px;
+                ToolAction { label: "Пропустить"; clicked => { root.learn-from = ""; } }
+                if root.learn-app != "" : ToolAction { label: "Только здесь"; clicked => { root.learn(root.learn-app); } }
+                if root.learn-app != "" : Text { text: root.learn-app; color: SettingsColors.secondary; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                ToolAction { label: "Во всех приложениях"; clicked => { root.learn(""); } }
+            }
+        }
+        if root.status-message != "" : StatusLine { message: root.status-message; }
+    }
+}

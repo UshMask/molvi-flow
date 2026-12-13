@@ -1,0 +1,274 @@
+import { ThinkingOrb } from "voice-feedback.slint";
+import { LayoutTextInput } from "editors.slint";
+import { ActionArea } from "action-area.slint";
+export component HudWindow inherits Window {
+    in property <bool> motion: true;
+    in-out property <float> panel_opacity: 1.0;
+    in-out property <string> prompt_title: "Действия с текстом";
+    in-out property <string> speculative_draft: "";
+    in-out property <string> final_result: "";
+    in-out property <bool> is_loading: false;
+    in-out property <bool> has_result: false;
+    in-out property <bool> can_apply: false;
+    in-out property <string> delivery_error;
+    in-out property <string> current_mode: "";
+
+    callback action_translate();
+    callback action_fix();
+    callback action_business();
+    callback action_summarize();
+    callback apply_replace();
+    callback copy_result();
+    callback speak_result();
+    callback close_hud();
+
+    title: "Molviflow HUD";
+    no-frame: true;
+    background: transparent;
+    always-on-top: true;
+
+    width: root.has_result || root.is_loading ? 430px : 396px;
+    height: root.has_result ? (root.delivery_error == "" ? 154px : 214px) : (root.is_loading ? 86px : 44px);
+
+    animate width { duration: root.motion ? 160ms : 0ms; easing: ease-out; }
+    animate height { duration: root.motion ? 160ms : 0ms; easing: ease-out; }
+
+    main_panel := Rectangle {
+        opacity: root.panel_opacity;
+        width: 100%;
+        height: 100%;
+        border-radius: 12px;
+        background: #171d27f6;
+        border-width: 1px;
+        border-color: #384558;
+        clip: true;
+
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            spacing: 8px;
+            alignment: center;
+
+            // Mode 1: Action Toolbar (Initial state)
+            if !root.has_result && !root.is_loading : HorizontalLayout {
+                spacing: 6px;
+                alignment: center;
+
+                // Action: Translate
+                ActionArea {
+                    width: 86px;
+                    height: 30px;
+                    clicked => { root.action_translate(); }
+                    Rectangle {
+                        border-radius: 6px;
+                        background: #232c3a;
+                        border-width: 1px;
+                        border-color: #3f4c60;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text { text: "⇄"; font-size: 11px; color: #20C75A; vertical-alignment: center; }
+                            Text { text: "Перевод"; font-size: 11px; font-weight: 700; color: #eceef1; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // Action: Fix & Polish
+                ActionArea {
+                    width: 90px;
+                    height: 30px;
+                    clicked => { root.action_fix(); }
+                    Rectangle {
+                        border-radius: 6px;
+                        background: #232c3a;
+                        border-width: 1px;
+                        border-color: #3f4c60;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text { text: "✓"; font-size: 11px; color: #38bdf8; vertical-alignment: center; }
+                            Text { text: "Исправить"; font-size: 11px; font-weight: 700; color: #eceef1; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // Action: Business Tone
+                ActionArea {
+                    width: 82px;
+                    height: 30px;
+                    clicked => { root.action_business(); }
+                    Rectangle {
+                        border-radius: 6px;
+                        background: #232c3a;
+                        border-width: 1px;
+                        border-color: #3f4c60;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text { text: "💼"; font-size: 10px; vertical-alignment: center; }
+                            Text { text: "Деловой"; font-size: 11px; font-weight: 700; color: #eceef1; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // Action: Summarize
+                ActionArea {
+                    width: 76px;
+                    height: 30px;
+                    clicked => { root.action_summarize(); }
+                    Rectangle {
+                        border-radius: 6px;
+                        background: #232c3a;
+                        border-width: 1px;
+                        border-color: #3f4c60;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text { text: "⚡"; font-size: 10px; vertical-alignment: center; }
+                            Text { text: "Тезисы"; font-size: 11px; font-weight: 700; color: #eceef1; vertical-alignment: center; }
+                        }
+                    }
+                }
+
+                // Close Button
+                ActionArea {
+                    width: 26px;
+                    height: 30px;
+                    clicked => { root.close_hud(); }
+                    Rectangle {
+                        border-radius: 6px;
+                        background: transparent;
+                        Text { text: "×"; font-size: 12px; color: #8c9ba8; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+            }
+
+            // Mode 2: Speculative Loading State (<150ms draft)
+            if root.is_loading && !root.has_result : VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    HorizontalLayout {
+                        spacing: 7px;
+                        ThinkingOrb { motion: root.motion; }
+                        Text { text: root.prompt_title; font-size: 11px; font-weight: 700; color: #a4e7d4; vertical-alignment: center; }
+                    }
+                    Text { text: root.speculative_draft == "" ? "Обработка…" : "Черновик"; font-size: 10px; color: #8c9ba8; }
+                }
+                Text {
+                    text: root.speculative_draft != "" ? root.speculative_draft : "Загрузка модели...";
+                    font-size: 12px;
+                    color: #d4dce7;
+                    overflow: elide;
+                }
+            }
+
+            // Mode 3: Result Ready State (with Apply / Copy actions)
+            if root.has_result : VerticalLayout {
+                spacing: 6px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: root.current_mode; overflow: elide; horizontal-stretch: 1;
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: #20C75A;
+                        vertical-alignment: center;
+                    }
+                    ActionArea {
+                        width: 22px;
+                        height: 22px;
+                        clicked => { root.close_hud(); }
+                        Text { text: "×"; font-size: 12px; color: #8c9ba8; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+
+                if root.delivery_error != "" : Text {
+                    text: root.delivery_error; color: #ffba90; wrap: word-wrap;
+                    height: 54px; overflow: elide; font-size: 12px;
+                }
+                // Result display box
+                Rectangle {
+                    height: 68px;
+                    border-radius: 6px;
+                    background: #10151c;
+                    border-width: 1px;
+                    border-color: #2c3644;
+
+                    VerticalLayout {
+                        padding: 6px;
+                        LayoutTextInput {
+                            text: root.final_result;
+                            color: #FFFFFF;
+                            font-size: 12px;
+                            font-weight: 500;
+                            wrap: word-wrap;
+                            read-only: true;
+                        }
+                    }
+                }
+
+                // Bottom Action Buttons
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    ActionArea {
+                        width: 90px; height: 28px;
+                        enabled: root.final_result != "";
+                        clicked => {root.speak_result();}
+                        Rectangle { border-radius: 6px; background: #252e3b;
+                            Text {text: "Озвучить"; color: #d4dce7; font-size: 11px; horizontal-alignment: center; vertical-alignment: center;}
+                        }
+                    }
+                    // Copy button
+                    ActionArea {
+                        width: 96px;
+                        height: 28px;
+                        clicked => { root.copy_result(); }
+                        Rectangle {
+                            border-radius: 6px;
+                            background: #252e3b;
+                            border-width: 1px;
+                            border-color: #3f4c60;
+                            Text {
+                                text: "Скопировать";
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: #d4dce7;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Apply / Replace In Target App button
+                    ActionArea {
+                        enabled: root.can_apply;
+                        opacity: root.can_apply ? 1 : 0.45;
+                        width: 104px;
+                        height: 28px;
+                        clicked => { root.apply_replace(); }
+                        Rectangle {
+                            border-radius: 6px;
+                            background: #1b8a41;
+                            border-width: 1px;
+                            border-color: #20C75A;
+                            Text {
+                                text: "Вставить ↵";
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #FFFFFF;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

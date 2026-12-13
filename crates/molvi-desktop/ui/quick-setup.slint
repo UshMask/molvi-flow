@@ -1,0 +1,274 @@
+import { CheckBox } from "std-widgets.slint";
+import { MicrophoneMeter, ThinkingOrb } from "voice-feedback.slint";
+import { LineEdit } from "editors.slint";
+import { SettingsAction, SettingsCard, SettingsColors } from "settings-controls.slint";
+
+component IslandHint inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> label;
+    spacing: 10px;
+    Image { width: 18px; height: 18px; source: root.icon; colorize: SettingsColors.accent; }
+    Text { text: root.label; font-size: 13px; color: SettingsColors.secondary; wrap: word-wrap; vertical-alignment: center; }
+}
+
+export component QuickSetup inherits Rectangle {
+    callback cancel_model();
+    callback show_examples();
+    in-out property <int> current_step;
+    callback request_model(bool);
+    callback choose_shortcut(string);
+    callback restore_shortcut();
+    callback microphone_settings(bool);
+    in property <string> mic_device;
+    in property <bool> model_retry;
+    in property <string> model_languages;
+    in-out property <bool> keep_history;
+    in property <string> history_label;
+    callback finish_quick_setup(bool);
+    in property <bool> first_setup;
+    in property <bool> is_testing_mic;
+    callback leave_microphone();
+    in property <bool> local_model_ready;
+    in property <string> local_model_status;
+    in property <float> mic_level;
+    in property <string> mic_status;
+    in property <bool> model_busy;
+    in property <bool> model_cancelable;
+    in property <string> model_name;
+    in property <float> model_progress;
+    in property <int> model_size_mb;
+    in property <bool> motion;
+    in-out property <bool> quick_setup;
+    in-out property <int> quick_step;
+    in property <string> shortcut;
+    in property <string> shortcut_hint;
+    callback toggle_mic_test();
+    callback toggle_trial();
+    in property <bool> trial_busy;
+    in property <string> trial_status;
+    in property <string> trial_text;
+    private property <string> shortcut_label: root.shortcut == "Right Alt" ? "Правый Alt"
+        : root.shortcut == "Right Ctrl" ? "Правый Ctrl" : root.shortcut;
+
+    HorizontalLayout {
+        Rectangle {
+            width: 220px;
+            background: SettingsColors.sidebar;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 8px;
+                    Image { width: 36px; height: 36px; source: @image-url("icons/molvi-flow.png"); }
+                    Text { text: "Molvi Flow"; color: SettingsColors.text; font-size: 19px; font-weight: 650; vertical-alignment: center; }
+                }
+                Rectangle { height: 24px; }
+                for name[index] in ["Микрофон", "Модель", "Пробная диктовка"] : HorizontalLayout {
+                    height: 28px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 28px; height: 28px; border-radius: 14px;
+                        background: index == root.quick_step ? SettingsColors.active : SettingsColors.surface;
+                        border-width: 1px;
+                        border-color: index == root.quick_step ? SettingsColors.accent : SettingsColors.border;
+                        Text {
+                            text: index + 1; font-weight: 650; font-size: 14px;
+                            horizontal-alignment: center; vertical-alignment: center;
+                            color: index == root.quick_step ? SettingsColors.accent : SettingsColors.secondary;
+                        }
+                    }
+                    Text {
+                        text: name; horizontal-stretch: 1;
+                        color: index == root.quick_step ? SettingsColors.accent : SettingsColors.secondary;
+                        font-size: 14px; font-weight: index == root.quick_step ? 650 : 400;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.quick_step == 2 : VerticalLayout {
+                    vertical-stretch: 0;
+                    padding-top: 12px;
+                    spacing: 12px;
+                    Rectangle { height: 1px; background: SettingsColors.border; }
+                    Text { text: "На островке"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
+                    IslandHint { icon: @image-url("icons/mic.svg"); label: "Начать запись"; }
+                    IslandHint { icon: @image-url("icons/checkmark.svg"); label: "Завершить запись"; }
+                    IslandHint { icon: @image-url("icons/dismiss.svg"); label: "Отмена (Esc)"; }
+                    IslandHint { icon: @image-url("icons/fold-preview.svg"); label: "Свернуть текст"; }
+                    IslandHint { icon: @image-url("icons/pin.svg"); label: "Оставить на экране"; }
+                    Text { text: "Чтобы переместить островок, потяните за любую кнопку."; color: SettingsColors.secondary; font-size: 13px; wrap: word-wrap; }
+                }
+                Rectangle { vertical-stretch: 1; }
+                SettingsAction {
+                    height: 36px;
+                    label: "Расширенная настройка";
+                    clicked => {
+                        root.leave_microphone();
+                        root.restore_shortcut();
+                        root.current_step = 0;
+                        root.quick_setup = false;
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            padding: 32px;
+            spacing: 16px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                height: 38px; spacing: 10px;
+                Text {
+                    text: root.quick_step == 0 ? "Микрофон и клавиша" : root.quick_step == 1 ? "Распознавание на компьютере" :
+                        root.trial_text == "" ? "Продиктуйте первую фразу" : "Первая фраза готова";
+                    color: SettingsColors.text; font-size: 26px; font-weight: 650;
+                    vertical-alignment: center; horizontal-stretch: 1;
+                }
+                if root.quick_step == 0 : SettingsAction {
+                    label: "Пример без микрофона";
+                    enabled: !root.is_testing_mic;
+                    clicked => { root.show_examples(); }
+                }
+            }
+            if root.quick_step == 0 : SettingsCard {
+                vertical-stretch: 0;
+                Text { text: root.mic_device == "" ? "Микрофон по умолчанию в Windows" : root.mic_device;
+                    color: SettingsColors.text; font-size: 16px; font-weight: 600; overflow: elide; }
+                Text {
+                    text: root.mic_status == "" ? "Нажмите «Проверить микрофон» и скажите несколько слов. Через 8 секунд проверка завершится." : root.mic_status;
+                    color: SettingsColors.secondary; wrap: word-wrap; font-size: 14px;
+                }
+                MicrophoneMeter { level: root.mic_level; active: root.is_testing_mic; }
+                HorizontalLayout {
+                    alignment: start; spacing: 8px;
+                    SettingsAction { height: 36px; label: root.is_testing_mic ? "Остановить" : root.mic_status != "" ? "Проверить ещё раз" : "Проверить микрофон"; clicked => { root.toggle_mic_test(); } }
+                    SettingsAction { height: 36px; label: "Звук Windows"; clicked => { root.microphone_settings(false); } }
+                    SettingsAction { height: 36px; label: "Разрешения"; clicked => { root.microphone_settings(true); } }
+                }
+            }
+            if root.quick_step == 0 && root.first_setup : SettingsCard {
+                vertical-stretch: 0;
+                Text { text: "Клавиша диктовки"; font-size: 16px; font-weight: 600; color: SettingsColors.text; }
+                HorizontalLayout {
+                    alignment: start; spacing: 8px;
+                    for name[index] in ["Right Alt", "F8", "Right Ctrl"] : SettingsAction {
+                        height: 36px; width: index == 1 ? 80px : 148px;
+                        label: (root.shortcut == name ? "✓  " : "") + ["Правый Alt", "F8", "Правый Ctrl"][index];
+                        enabled: !root.is_testing_mic;
+                        selected: root.shortcut == name;
+                        clicked => { root.choose_shortcut(name); }
+                    }
+                }
+                Text { text: "Если клавиша занята, выберите другую. Запись можно начать и кнопкой на островке."; color: SettingsColors.secondary; font-size: 13px; wrap: word-wrap; }
+            }
+            if root.quick_step == 0 && root.first_setup : CheckBox {
+                text: root.history_label; checked <=> root.keep_history;
+            }
+            if root.quick_step == 1 : SettingsCard {
+                vertical-stretch: 0;
+                Text { text: root.model_name + "  ·  " + root.model_languages; color: SettingsColors.text; font-size: 18px; font-weight: 650; }
+                Text {
+                    text: root.local_model_ready ? "Пробная диктовка работает без интернета." :
+                        "Для загрузки нужно около " + root.model_size_mb + " МБ. После установки модель работает без интернета и ключей API.";
+                    color: SettingsColors.secondary; font-size: 14px; wrap: word-wrap;
+                }
+                Text { text: root.local_model_status; color: root.model_retry ? #ffcf95 : SettingsColors.text; font-size: 14px; wrap: word-wrap; }
+                if !root.local_model_ready && !root.model_busy : HorizontalLayout {
+                    alignment: start; spacing: 10px;
+                    SettingsAction {
+                        height: 38px; primary: true;
+                        label: root.model_retry ? "Повторить загрузку" : "Скачать модель";
+                        clicked => { root.request_model(false); }
+                    }
+                    SettingsAction { height: 38px; label: "Установить с диска…"; clicked => { root.request_model(true); } }
+                }
+                if !root.local_model_ready && !root.model_busy : Text {
+                    text: "Если файлы уже есть, выберите файл ONNX. Остальные файлы модели должны лежать в той же папке. Molvi Flow проверит весь комплект.";
+                    color: SettingsColors.secondary; font-size: 13px; wrap: word-wrap;
+                }
+                if root.model_busy && root.model_cancelable : Rectangle {
+                    height: 8px; border-radius: 4px; background: SettingsColors.raised;
+                    Rectangle { width: parent.width * root.model_progress; height: parent.height; border-radius: 4px; background: SettingsColors.accent; }
+                }
+                if root.model_busy && root.model_cancelable : HorizontalLayout {
+                    alignment: start;
+                    SettingsAction { height: 36px; label: "Отменить"; clicked => { root.cancel_model(); } }
+                }
+            }
+            if root.quick_step == 1 && !root.local_model_ready && !root.model_busy : Text {
+                text: "«Скачать позже» откроет настройки распознавания. Для пробной диктовки сначала установите модель.";
+                color: SettingsColors.secondary; font-size: 14px; wrap: word-wrap;
+            }
+            if root.quick_step == 2 : SettingsCard {
+                vertical-stretch: 0;
+                Text { text: root.shortcut_label; color: SettingsColors.accent; font-size: 20px; font-weight: 650; }
+                Text { text: root.shortcut_hint; color: SettingsColors.secondary; font-size: 14px; wrap: word-wrap; }
+                if !root.trial_busy : HorizontalLayout {
+                    alignment: start;
+                    SettingsAction {
+                        height: 36px;
+                        label: root.is_testing_mic ? "Остановить запись" : root.trial_text != "" ? "Попробовать ещё раз" : "Записать фразу";
+                        primary: root.trial_text == "";
+                        clicked => { root.toggle_trial(); }
+                    }
+                }
+                if root.is_testing_mic : MicrophoneMeter { level: root.mic_level; active: true; }
+                if root.trial_text == "" && !root.trial_busy : Text {
+                    text: "Скажите «Встреча в пятницу в десять утра».";
+                    color: SettingsColors.text; font-size: 15px; wrap: word-wrap;
+                }
+                if root.trial_status != "" : HorizontalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    if root.trial_busy : ThinkingOrb { motion: root.motion; }
+                    Text { text: root.trial_status; color: SettingsColors.text; wrap: word-wrap; vertical-alignment: center; }
+                }
+                LineEdit { height: 38px; read-only: true; text: root.trial_text; placeholder-text: "Здесь появится распознанный текст"; }
+                Text { text: "Пробная фраза останется только в этом окне. В историю она не попадёт."; color: SettingsColors.muted; font-size: 13px; wrap: word-wrap; }
+            }
+            if root.quick_step == 2 && root.trial_text != "" : SettingsCard {
+                vertical-stretch: 0;
+                Text { text: "Теперь попробуйте в Блокноте"; color: SettingsColors.text; font-size: 16px; font-weight: 600; }
+                Text {
+                    text: "Нажмите «Готово», поставьте курсор в поле ввода и продиктуйте новую фразу с помощью клавиши " + root.shortcut_label + ".";
+                    color: SettingsColors.secondary; font-size: 14px; wrap: word-wrap;
+                }
+                Text { text: "Если текст не появился, проверьте поле перед повторной вставкой через Alt + Shift + V."; color: SettingsColors.muted; font-size: 13px; wrap: word-wrap; }
+            }
+            if root.quick_step == 2 && root.first_setup : CheckBox { text: root.history_label; checked <=> root.keep_history; }
+            Rectangle { vertical-stretch: 1; }
+            if root.quick_step == 0 : Text {
+                text: "Проверку микрофона можно пропустить. Дальше — " +
+                    (root.local_model_ready ? "проверка готовности модели." : "установка модели.");
+                color: SettingsColors.muted; font-size: 13px; wrap: word-wrap;
+            }
+            if root.quick_step == 1 && root.trial_status != "" : Text { text: root.trial_status; color: SettingsColors.text; wrap: word-wrap; }
+            HorizontalLayout {
+                height: 36px;
+                spacing: 12px;
+                if root.quick_step > 0 : SettingsAction {
+                    horizontal-stretch: 0;
+                    label: "Назад";
+                    clicked => { root.leave_microphone(); root.quick_step -= 1; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.quick_step == 1 && !root.model_busy && !root.local_model_ready : SettingsAction {
+                    horizontal-stretch: 0;
+                    label: "Скачать позже";
+                    clicked => { root.finish_quick_setup(true); }
+                }
+                if root.quick_step == 0 || (root.quick_step == 1 && root.local_model_ready && !root.model_busy) : SettingsAction {
+                    horizontal-stretch: 0;
+                    label: "Продолжить";
+                    primary: true;
+                    clicked => { root.leave_microphone(); root.quick_step += 1; }
+                }
+                if root.quick_step == 2 && !root.trial_busy && !root.is_testing_mic : SettingsAction {
+                    horizontal-stretch: 0;
+                    label: !root.first_setup || root.trial_text != "" ? "Готово" : "Завершить без пробы";
+                    primary: root.trial_text != "";
+                    clicked => { root.finish_quick_setup(false); }
+                }
+            }
+        }
+    }
+}

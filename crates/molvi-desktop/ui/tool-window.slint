@@ -1,0 +1,47 @@
+import { Palette } from "std-widgets.slint";
+import { SettingsAction, SettingsColors } from "settings-controls.slint";
+
+export component ToolWindow inherits Window {
+    icon: @image-url("icons/molvi-flow.png");
+    background: SettingsColors.page;
+    default-font-family: "Segoe UI";
+    default-font-size: 13px;
+    init => { Palette.color-scheme = ColorScheme.dark; }
+}
+
+export component WindowHeading inherits Text {
+    color: SettingsColors.text;
+    font-size: 24px;
+    font-weight: 650;
+    vertical-alignment: center;
+}
+
+export component ToolAction inherits SettingsAction {
+    height: 36px;
+    horizontal-stretch: 0;
+}
+
+export component SectionLabel inherits Text {
+    color: SettingsColors.secondary;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+export component StatusLine inherits HorizontalLayout {
+    in property <string> message;
+    in property <bool> active;
+    spacing: 8px;
+    if root.active : Rectangle {
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: SettingsColors.accent;
+    }
+    Text {
+        text: root.message;
+        color: root.active ? SettingsColors.text : SettingsColors.secondary;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+    }
+}

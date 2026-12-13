@@ -1,0 +1,41 @@
+import { ToolWindow, ToolAction, WindowHeading, StatusLine } from "tool-window.slint";
+import { TextEdit } from "editors.slint";
+import { MicrophoneMeter } from "voice-feedback.slint";
+
+export component DiagnosticsWindow inherits ToolWindow {
+    title: "Проверка приложения — Molvi Flow";
+    width: 640px;
+    height: 360px;
+    in-out property <string> status: "Проверки выполняются локально. Аудио и история не сохраняются.";
+    in-out property <string> text;
+    in-out property <bool> busy: false;
+    in property <bool> testing-audio;
+    private property <float> level;
+    callback sample-level() -> float;
+    Timer {
+        interval: 50ms;
+        running: root.testing-audio;
+        triggered => { root.level = root.sample-level(); }
+    }
+    changed testing-audio => { root.level = 0; }
+    callback check-output(bool);
+    callback check-audio();
+    callback cancel-audio();
+    VerticalLayout {
+        padding: 20px; spacing: 12px;
+        WindowHeading { text: "Проверка приложения"; }
+        HorizontalLayout {
+            spacing: 8px; alignment: start;
+            ToolAction { label: "Вставить Unicode"; enabled: !root.busy; clicked => { editor.focus(); root.check-output(false); } }
+            ToolAction { label: "Вставить с эмодзи"; enabled: !root.busy; clicked => { editor.focus(); root.check-output(true); } }
+        }
+        editor := TextEdit { text <=> root.text; vertical-stretch: 1; }
+        if root.testing-audio : MicrophoneMeter { level: root.level; active: true; }
+        HorizontalLayout {
+            alignment: start;
+            if !root.testing-audio : ToolAction { label: "Проверить микрофон (2 с)"; enabled: !root.busy; primary: true; clicked => { root.check-audio(); } }
+            if root.testing-audio : ToolAction { label: "Отменить запись"; clicked => { root.cancel-audio(); } }
+        }
+        StatusLine { message: root.status; active: root.busy; }
+    }
+}

@@ -1,0 +1,301 @@
+import { ListView } from "std-widgets.slint";
+
+export struct MobileHistoryItem {
+    id: int,
+    time: string,
+    mode: string,
+    text: string,
+}
+
+export component MobileWindow inherits Window {
+    in-out property <bool> is_recording: false;
+    in-out property <bool> is_processing: false;
+    in-out property <float> audio_level: 0.0;
+    in-out property <string> active_mode: "RU";
+    in-out property <string> duration_text: "00:00";
+    in-out property <string> result_text: "";
+    in-out property <string> status_message: "Нажмите микрофон для начала";
+    in-out property <[MobileHistoryItem]> history_items: [];
+
+    callback toggle_recording();
+    callback select_mode(string);
+    callback copy_text(string);
+    callback clear_text();
+
+    title: "Molviflow Mobile";
+    width: 380px;
+    height: 700px;
+    background: #12161f;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 16px;
+
+        // Header
+        HorizontalLayout {
+            height: 40px;
+            alignment: space-between;
+
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: "Molviflow";
+                    color: #eceef1;
+                    font-size: 18px;
+                    font-weight: 800;
+                }
+                Text {
+                    text: "Голосовой ввод и перевод";
+                    color: #8c9ba8;
+                    font-size: 11px;
+                }
+            }
+
+            Rectangle {
+                width: 90px;
+                height: 26px;
+                border-radius: 13px;
+                background: #1c232e;
+                border-width: 1px;
+                border-color: #2b3543;
+
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 5px;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: root.is_recording ? #20C75A : (root.is_processing ? #ffc479 : #64748b);
+                    }
+                    Text {
+                        text: root.is_recording ? "Запись" : (root.is_processing ? "Нейросеть" : "Готов");
+                        color: #eceef1;
+                        font-size: 10px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Mode selector chips
+        HorizontalLayout {
+            height: 36px;
+            spacing: 8px;
+            alignment: center;
+
+            // RU Chip
+            TouchArea {
+                width: 80px;
+                clicked => { root.select_mode("RU"); }
+                Rectangle {
+                    border-radius: 18px;
+                    background: root.active_mode == "RU" ? #20C75A : #1c232e;
+                    Text {
+                        text: "Русский";
+                        color: root.active_mode == "RU" ? #ffffff : #8c9ba8;
+                        font-size: 12px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // EN Translate Chip
+            TouchArea {
+                width: 110px;
+                clicked => { root.select_mode("EN"); }
+                Rectangle {
+                    border-radius: 18px;
+                    background: root.active_mode == "EN" ? #20C75A : #1c232e;
+                    Text {
+                        text: "➔ English";
+                        color: root.active_mode == "EN" ? #ffffff : #8c9ba8;
+                        font-size: 12px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // AI Chip
+            TouchArea {
+                width: 90px;
+                clicked => { root.select_mode("AI"); }
+                Rectangle {
+                    border-radius: 18px;
+                    background: root.active_mode == "AI" ? #20C75A : #1c232e;
+                    Text {
+                        text: "Ask AI";
+                        color: root.active_mode == "AI" ? #ffffff : #8c9ba8;
+                        font-size: 12px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Center Microphone & Waveform Area
+        Rectangle {
+            height: 190px;
+            background: #171d27;
+            border-radius: 16px;
+            border-width: 1px;
+            border-color: #242c38;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 12px;
+
+                // Duration timer
+                Text {
+                    text: root.duration_text;
+                    color: root.is_recording ? #20C75A : #8c9ba8;
+                    font-size: 16px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+
+                // Interactive Mic Button
+                HorizontalLayout {
+                    alignment: center;
+                    TouchArea {
+                        width: 76px;
+                        height: 76px;
+                        clicked => { root.toggle_recording(); }
+
+                        Rectangle {
+                            border-radius: 38px;
+                            background: root.is_recording ? #20C75A : (root.is_processing ? #ffaa40 : #242d3b);
+                            drop-shadow-blur: root.is_recording ? 18px : 0px;
+                            drop-shadow-color: #20C75A88;
+
+                            Text {
+                                text: root.is_recording ? "■" : (root.is_processing ? "..." : "🎤");
+                                color: #ffffff;
+                                font-size: root.is_recording ? 24px : 28px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                // Status message
+                Text {
+                    text: root.status_message;
+                    color: #8c9ba8;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        // Result Card Area
+        Rectangle {
+            min-height: 130px;
+            background: #1a202c;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #2a3342;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: "Результат распознавания";
+                        color: #20C75A;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+                    if root.result_text != "" : TouchArea {
+                        width: 70px;
+                        height: 22px;
+                        clicked => { root.copy_text(root.result_text); }
+                        Rectangle {
+                            border-radius: 5px;
+                            background: #242d3b;
+                            Text {
+                                text: "Скопировать";
+                                color: #d4dce7;
+                                font-size: 10px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                TextInput {
+                    text: root.result_text;
+                    color: #f1f5f9;
+                    font-size: 14px;
+                    read-only: false;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // History Section Header
+        HorizontalLayout {
+            height: 24px;
+            alignment: space-between;
+            Text {
+                text: "История диктовок";
+                color: #d4dce7;
+                font-size: 13px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+
+        // Mobile History List
+        ListView {
+            for item in root.history_items : Rectangle {
+                height: 54px;
+                background: #171d27;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: #232b38;
+
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 2px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: item.mode;
+                            color: #20C75A;
+                            font-size: 10px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: item.time;
+                            color: #8c9ba8;
+                            font-size: 10px;
+                        }
+                    }
+
+                    Text {
+                        text: item.text;
+                        color: #f1f5f9;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}

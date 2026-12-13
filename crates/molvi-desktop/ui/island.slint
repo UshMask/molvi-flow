@@ -1,0 +1,389 @@
+import { VoiceEdge } from "voice-feedback.slint";
+
+// Once the pointer travels, release is never a click, even when the island
+// has followed the cursor back under the original button.
+component IslandTouch inherits TouchArea {
+    callback activate();
+    callback drag(float, float);
+    callback dismiss-idle();
+    in property <bool> handle;
+    private property <bool> dragged;
+    mouse-cursor: root.handle || (root.pressed && root.dragged) ? MouseCursor.move : MouseCursor.pointer;
+    pointer-event(event) => {
+        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+            root.dragged = false;
+        } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.right {
+            root.dismiss-idle();
+        }
+    }
+    moved => {
+        if root.pressed && !root.dragged && max(abs(root.mouse-x - root.pressed-x), abs(root.mouse-y - root.pressed-y)) >= 5px {
+            root.dragged = true;
+            root.drag((root.mouse-x - root.pressed-x) / 1px, (root.mouse-y - root.pressed-y) / 1px);
+        }
+    }
+    clicked => { if !root.dragged { root.activate(); } }
+}
+
+component DictationButton inherits IslandTouch {
+    in property <float> scale: 1;
+    in property <bool> confirming;
+    accessible-role: button;
+    accessible-label: root.confirming ? "Завершить запись" : "Начать диктовку";
+    accessible-action-default => { root.activate(); }
+    Rectangle {
+        width: 30px * root.scale;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-color: root.has-hover ? #e4fff5 : #9ae5d2;
+        border-width: root.has-hover ? 2px * root.scale : 1px * root.scale;
+        background: root.pressed ? #60bea8 : #86dfc8;
+        Image {
+            source: root.confirming ? @image-url("icons/checkmark.svg") : @image-url("icons/mic.svg");
+            colorize: #123b36;
+            width: 16px * root.scale;
+            height: self.width;
+        }
+    }
+}
+
+component IslandKey inherits IslandTouch {
+    in property <length> offset;
+    in property <bool> vertical;
+    in property <float> scale;
+    in property <bool> light;
+    in property <bool> active;
+    in property <bool> inverted;
+    in property <bool> cancel;
+    in property <image> icon;
+    in property <string> label;
+    // The parent passes the centre explicitly to avoid layout rounding drift.
+    in property <length> cx;
+    in property <length> cy;
+    width: 30px * root.scale;
+    height: self.width;
+    x: root.cx - self.width / 2 + (root.vertical ? 0px : root.offset);
+    y: root.cy - self.height / 2 + (root.vertical ? root.offset : 0px);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.activate(); }
+    Rectangle {
+        width: 27px * root.scale;
+        height: self.width;
+        border-radius: (root.cancel ? 14px : 7px) * root.scale;
+        background: root.cancel ? (root.has-hover ? #455462 : #303946)
+            : root.active ? (root.light ? #c5ebd4 : #20574e)
+            : root.has-hover ? (root.light ? #00000014 : #ffffff1a) : transparent;
+        Image {
+            source: root.icon;
+            width: 16px * root.scale;
+            height: self.width;
+            colorize: root.cancel ? #e4ecf1 : root.active ? (root.light ? #11633a : #98ffe1)
+                : root.light ? #2f3f4e : root.has-hover ? #ffffff : #dce5ee;
+            transform-rotation: root.inverted ? 180deg : 0deg;
+        }
+    }
+}
+
+export component IslandWindow inherits Window {
+    in property <bool> motion: true;
+    in-out property <bool> is_listening: false;
+    in-out property <bool> is_preparing: false;
+    private property <bool> record_controls: root.is_listening || root.is_preparing;
+    in-out property <bool> is_processing: false;
+    in-out property <bool> is_done: false;
+    in-out property <bool> is_pinned: false;
+    in-out property <bool> is_translation_active: false;
+    in-out property <bool> is_ai_polish_active: false;
+    in-out property <bool> override_translation: false;
+    in-out property <bool> override_polish: false;
+    in-out property <int> plan-revision;
+    callback refresh_processing(bool);
+    in-out property <bool> is_vertical: false;
+    in-out property <float> audio_level: 0.0;
+    in-out property <string> duration_text: "00:00";
+
+    // Edge docking: 0 = floating island, 1 = left, 2 = right, 3 = top, 4 = bottom.
+    // A docked island collapses into a small protruding tab and slides out on hover.
+    in-out property <int> dock_edge: 0;
+    in-out property <bool> dock_expanded: false;
+
+    // Appearance, wired from Settings (island_scale / island_theme / island_opacity).
+    // ui_scale is a multiplier: 0.75..2.0 (settings store 75..200 %).
+    in-out property <float> ui_scale: 1.0;
+    in-out property <bool> ui_light: false;
+    in-out property <float> ui_opacity: 0.0; // 0..70 %
+
+    in-out property <bool> preview-enabled;
+    in-out property <bool> preview-folded;
+    private property <bool> can-fold: root.preview-enabled && (root.record_controls || root.is_processing);
+    callback toggle-preview();
+    callback hide-idle();
+    function dismiss-idle() {
+        if !root.record_controls && !root.is_processing && !root.is_done { root.hide-idle(); }
+    }
+    callback toggle_recording();
+    callback cancel_recording();
+    callback open_settings();
+    callback toggle_pin();
+    callback toggle_translation();
+    callback toggle_ai_polish();
+    callback start_drag(float, float);
+    callback expand_dock();
+
+    title: "Molviflow Island";
+    no-frame: true;
+    background: transparent;
+    always-on-top: true;
+
+    private property <bool> docked: root.dock_edge != 0;
+    private property <bool> dock_hidden: root.docked && !root.dock_expanded;
+    private property <bool> dock_vertical: root.dock_edge == 1 || root.dock_edge == 2;
+    private property <bool> eff_vertical: root.docked ? root.dock_vertical : root.is_vertical;
+
+    // Single scale factor applied to every pixel size below.
+    private property <float> u: root.ui_scale;
+    // Light/dark palette (island_theme: 2 = light, 1 = dark, 0 = follow Windows).
+    private property <color> c_grip: root.ui_light ? #5B6C7C : #C6D3DF;
+    private property <color> c_text: root.ui_light ? #1C2733 : #F2F4F7;
+    private property <color> c_edge: root.ui_light ? #A9BCCB : #40C7DEE9;
+
+    private property <length> outer: (root.capsule_length / 2 - 22px * root.u);
+    private property <length> inner: root.is_processing ? 66px * root.u
+        : root.record_controls && root.can-fold ? root.outer * 2 / 3 : root.outer / 2;
+    private property <length> clock-offset: root.can-fold ? -root.outer / 3 : root.inner;
+
+    // Voica dimensions: 38px height (or width when vertical). The docked tab is
+    // 14x64 so that a few pixels always stick out of the screen edge.
+    animate width { duration: root.motion ? 220ms : 0ms; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+    animate height { duration: root.motion ? 220ms : 0ms; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+    private property <length> capsule_length: (root.record_controls ? 236px : (root.is_processing ? 252px : 176px)) * root.u;
+
+    width: root.dock_hidden ?
+        (root.dock_vertical ? (14px * root.u) : (64px * root.u)) :
+        (root.eff_vertical ? (38px * root.u) : root.capsule_length);
+    height: root.dock_hidden ?
+        (root.dock_vertical ? (64px * root.u) : (14px * root.u)) :
+        (root.eff_vertical ? root.capsule_length : (38px * root.u));
+
+    capsule := Rectangle {
+        width: 100%;
+        height: 100%;
+        // A gradient brush may paint the whole rectangular surface in the
+        // software renderer. Keep the outline and fill on one rounded shape.
+        // No external shadow here: the window ends exactly at the capsule.
+        border-radius: min(19px * root.u, self.width / 2, self.height / 2);
+        clip: true;
+        opacity: (100.0 - root.ui_opacity) / 100.0;
+        background: root.ui_light ? #edf2f8 : #202c36;
+        border-width: max(1px, 0.7px * root.u);
+        border-color: root.is_listening ? #46c5b194 : (root.is_processing ? #ac98df96 : root.c_edge);
+
+        if !root.dock_hidden && (root.is_listening || root.is_processing) : VoiceEdge {
+            vertical: root.eff_vertical;
+            reverse-edge: root.dock_edge == 2 || root.dock_edge == 4;
+            x: (self.vertical ? 1px : 17px) * root.u;
+            y: (self.vertical ? 17px : 1px) * root.u;
+            width: parent.width - 2 * self.x;
+            height: parent.height - 2 * self.y;
+            level: root.audio_level;
+            processing: root.is_processing;
+            light: root.ui_light;
+            scale: root.u;
+            motion: root.motion;
+        }
+
+        // ==============================================================
+        // ПРИЛЕПЛЕННЫЙ ВЫСТУП (островок спрятан — торчит только язычок)
+        // ==============================================================
+        if root.dock_hidden : Rectangle {
+            width: 100%;
+            height: 100%;
+
+            touch_tab := IslandTouch {
+                width: 100%;
+                height: 100%;
+                drag(dx, dy) => { root.start-drag(dx, dy); }
+                dismiss-idle => { root.dismiss-idle(); }
+                activate => { root.expand_dock(); }
+            }
+
+            // Три точки-«ручки» по центру выступа + подсветка при наведении.
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                background: touch_tab.has-hover ? #ffffff10 : transparent;
+                border-radius: capsule.border-radius;
+
+                // Grip dots are positioned manually: Slint layouts align along
+                // the main axis only, which previously pinned them to the edge.
+                if root.dock_vertical : Rectangle {
+                    Rectangle { x: (5.5px * root.u); y: (22px * root.u); width: (3px * root.u); height: (3px * root.u); border-radius: (1.5px * root.u); background: root.c_grip; }
+                    Rectangle { x: (5.5px * root.u); y: (30px * root.u); width: (3px * root.u); height: (3px * root.u); border-radius: (1.5px * root.u); background: root.c_grip; }
+                    Rectangle { x: (5.5px * root.u); y: (38px * root.u); width: (3px * root.u); height: (3px * root.u); border-radius: (1.5px * root.u); background: root.c_grip; }
+                }
+                if !root.dock_vertical : Rectangle {
+                    Rectangle { x: (22px * root.u); y: (5.5px * root.u); width: (3px * root.u); height: (3px * root.u); border-radius: (1.5px * root.u); background: root.c_grip; }
+                    Rectangle { x: (30px * root.u); y: (5.5px * root.u); width: (3px * root.u); height: (3px * root.u); border-radius: (1.5px * root.u); background: root.c_grip; }
+                    Rectangle { x: (38px * root.u); y: (5.5px * root.u); width: (3px * root.u); height: (3px * root.u); border-radius: (1.5px * root.u); background: root.c_grip; }
+                }
+            }
+        }
+
+        // ==============================================================
+        // ОБЫЧНАЯ КАПСУЛА (островок или раскрытый прилепленный вид)
+        // ==============================================================
+        if !root.dock_hidden : Rectangle {
+            width: 100%;
+            height: 100%;
+
+            IslandTouch {
+                width: 100%;
+                height: 100%;
+                handle: true;
+                drag(dx, dy) => { root.start-drag(dx, dy); }
+                dismiss-idle => { root.dismiss-idle(); }
+            }
+
+            // All controls share one axis. Opposite slots use the same distance
+            // from the actual window centre, including during size transitions.
+            IslandKey {
+                drag(dx, dy) => { root.start-drag(dx, dy); }
+                dismiss-idle => { root.dismiss-idle(); }
+                cx: parent.width / 2; cy: parent.height / 2;
+                offset: -root.outer;
+                vertical: root.eff_vertical;
+                scale: root.u;
+                light: root.ui_light;
+                icon: @image-url("icons/settings.svg");
+                label: "Настройки";
+                activate => { root.open_settings(); }
+            }
+            IslandKey {
+                drag(dx, dy) => { root.start-drag(dx, dy); }
+                dismiss-idle => { root.dismiss-idle(); }
+                cx: parent.width / 2; cy: parent.height / 2;
+                offset: -root.inner;
+                vertical: root.eff_vertical;
+                scale: root.u;
+                light: root.ui_light;
+                icon: @image-url("icons/pin.svg");
+                active: root.is_pinned;
+                label: root.is_pinned ? "Открепить островок" : "Закрепить островок";
+                activate => { root.toggle_pin(); }
+            }
+            if !root.is_processing : DictationButton {
+                width: 32px * root.u;
+                height: self.width;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                scale: root.u;
+                confirming: root.record_controls;
+                drag(dx, dy) => { root.start-drag(dx, dy); }
+                dismiss-idle => { root.dismiss-idle(); }
+                activate => { root.toggle_recording(); }
+            }
+            if !root.record_controls && !root.is_processing : IslandKey {
+                drag(dx, dy) => { root.start-drag(dx, dy); }
+                dismiss-idle => { root.dismiss-idle(); }
+                cx: parent.width / 2; cy: parent.height / 2;
+                offset: root.inner;
+                vertical: root.eff_vertical;
+                scale: root.u;
+                light: root.ui_light;
+                icon: @image-url("icons/translate.svg");
+                active: root.is_translation_active;
+                label: "Перевод";
+                activate => { root.toggle_translation(); }
+            }
+            if !root.record_controls && !root.is_processing : IslandKey {
+                drag(dx, dy) => { root.start-drag(dx, dy); }
+                dismiss-idle => { root.dismiss-idle(); }
+                cx: parent.width / 2; cy: parent.height / 2;
+                offset: root.outer;
+                vertical: root.eff_vertical;
+                scale: root.u;
+                light: root.ui_light;
+                icon: @image-url("icons/sparkle.svg");
+                active: root.is_ai_polish_active;
+                label: "Улучшение текста";
+                activate => { root.toggle_ai_polish(); }
+            }
+            if root.record_controls || root.is_processing : IslandKey {
+                drag(dx, dy) => { root.start-drag(dx, dy); }
+                dismiss-idle => { root.dismiss-idle(); }
+                cx: parent.width / 2; cy: parent.height / 2;
+                offset: root.outer;
+                vertical: root.eff_vertical;
+                scale: root.u;
+                light: root.ui_light;
+                icon: @image-url("icons/dismiss.svg");
+                label: "Отменить";
+                cancel: true;
+                activate => { root.cancel_recording(); }
+            }
+            if root.can-fold : IslandKey {
+                drag(dx, dy) => { root.start-drag(dx, dy); }
+                dismiss-idle => { root.dismiss-idle(); }
+                cx: parent.width / 2; cy: parent.height / 2;
+                offset: root.inner;
+                vertical: root.eff_vertical;
+                scale: root.u;
+                light: root.ui_light;
+                active: root.preview-folded;
+                icon: @image-url("icons/fold-preview.svg");
+                inverted: root.preview-folded;
+                label: root.preview-folded ? "Показать текст диктовки" : "Свернуть текст диктовки";
+                activate => { root.toggle-preview(); }
+            }
+            if root.record_controls : Text {
+                width: 36px * root.u;
+                height: 24px * root.u;
+                x: (parent.width - self.width) / 2 + (root.eff_vertical ? 0px : root.clock-offset);
+                y: (parent.height - self.height) / 2 + (root.eff_vertical ? root.clock-offset : 0px);
+                text: root.is_preparing ? "···" : root.duration_text;
+                color: root.c_text;
+                font-size: 11px * root.u;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.record_controls && root.can-fold : Rectangle {
+                width: 36px * root.u;
+                height: 24px * root.u;
+                x: (parent.width - self.width) / 2 + (root.eff_vertical ? 0px : root.outer / 3);
+                y: (parent.height - self.height) / 2 + (root.eff_vertical ? root.outer / 3 : 0px);
+                for gain[index] in [0.35, 0.7, 1.0, 0.7, 0.35] : Rectangle {
+                    width: 2px * root.u;
+                    height: (4 + 15 * gain * (root.is_listening ? clamp(root.audio_level, 0, 1) : 0)) * 1px * root.u;
+                    x: (parent.width - self.width) / 2 + (index - 2) * 5px * root.u;
+                    y: (parent.height - self.height) / 2;
+                    background: root.ui_light ? #176b59 : #91e6ce;
+                    border-radius: self.width / 2;
+                    animate height { duration: root.motion ? 90ms : 0ms; }
+                }
+            }
+            if root.is_processing && (!root.eff_vertical || !root.can-fold) : Text {
+                width: (root.eff_vertical ? 32px : 84px) * root.u;
+                height: parent.height;
+                x: (parent.width - self.width) / 2;
+                text: root.eff_vertical ? "···" : "Обработка…";
+                color: root.c_text;
+                font-size: 11px * root.u;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if root.is_processing && (root.eff_vertical || !root.can-fold) : Rectangle {
+                width: 12px * root.u;
+                height: self.width;
+                x: (parent.width - self.width) / 2 + (root.eff_vertical ? 0px : root.inner);
+                y: (parent.height - self.height) / 2 + (root.eff_vertical && !root.can-fold ? root.inner : 0px);
+                border-radius: self.width / 2;
+                border-width: 2px * root.u;
+                border-color: root.ui_light ? #6653a5 : #c1aeff;
+            }
+        }
+    }
+}

@@ -1,0 +1,33 @@
+name: Ошибка в работе программы
+description: Опишите, что произошло и как повторить ошибку.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Для уязвимостей используйте порядок из SECURITY.md. Отчёт будет виден другим.
+        Замените фразы вымышленными. Не прикладывайте ключи, коды сопряжения, записи, базы, журналы и снимки рабочего стола.
+  - type: input
+    id: version
+    attributes:
+      label: Версия программы и операционной системы
+      placeholder: Например, имя ZIP и версия Windows
+    validations:
+      required: true
+  - type: input
+    id: mode
+    attributes:
+      label: Режим и модель, если известны
+      placeholder: Например, локальная диктовка с GigaAM v4
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как воспроизвести ошибку?
+      description: Укажите последовательность действий и как часто возникает проблема.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Что вы ожидали и что получилось?
+    validations:
+      required: true

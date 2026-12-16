@@ -79,7 +79,21 @@ impl Release {
     }
 }
 
+const OFFICIAL_CHANNEL: &str = "https://ushmask.github.io/molvi-flow/updates";
+const OFFICIAL_KEY: &str = include_str!("update-public.hex");
+
+// Empty fields select the built-in pair. Never mix a custom server with
+// a missing key, or fall back to the public server after a custom error.
+fn source<'a>(channel: &'a str, key: &'a str) -> (&'a str, &'a str) {
+    if channel.is_empty() && key.is_empty() {
+        (OFFICIAL_CHANNEL, OFFICIAL_KEY.trim())
+    } else {
+        (channel, key)
+    }
+}
+
 pub fn validate(channel: &str, key: &str) -> Result<()> {
+    let (channel, key) = source(channel, key);
     ensure!(
         !channel.is_empty() && !key.is_empty(),
         "Укажите канал обновлений и открытый ключ издателя"
@@ -97,7 +111,7 @@ pub fn validate(channel: &str, key: &str) -> Result<()> {
 }
 
 async fn read(settings: &Settings, name: &str, limit: usize) -> Result<Vec<u8>> {
-    let channel = &settings.update_channel;
+    let (channel, _) = source(&settings.update_channel, &settings.update_public_key);
     if channel.starts_with("https://") {
         let base = Endpoint::parse(channel)?.url;
         let mut cfg = crate::coordinator::chat_network(settings);
@@ -123,7 +137,8 @@ async fn read(settings: &Settings, name: &str, limit: usize) -> Result<Vec<u8>> 
 async fn check(settings: &Settings) -> Result<Option<Release>> {
     validate(&settings.update_channel, &settings.update_public_key)?;
     let bytes = read(settings, "latest.json", 16384).await?;
-    let release = Release::parse(&bytes, &settings.update_public_key)?;
+    let (_, key) = source(&settings.update_channel, &settings.update_public_key);
+    let release = Release::parse(&bytes, key)?;
     Ok((version(&release.label)? > version(VERSION)?).then_some(release))
 }
 
@@ -314,6 +329,40 @@ mod tests {
     fn encode(data: &[u8]) -> String {
         data.iter().map(|b| format!("{b:02x}")).collect()
     }
+    #[test]
+    fn built_in_updates_are_opt_in_and_custom_sources_must_be_complete() {
+        let defaults = Settings::default();
+        assert!(!defaults.auto_update_enabled);
+        let (url, key) = source(&defaults.update_channel, &defaults.update_public_key);
+        assert_eq!(url, OFFICIAL_CHANNEL);
+        assert_eq!(key, OFFICIAL_KEY.trim());
+        validate("", "").unwrap();
+        assert!(validate("", key).is_err());
+        assert!(validate("https://example.com", "").is_err());
+        let custom = "ab".repeat(32);
+        assert_eq!(
+            source("https://example.com", &custom),
+            ("https://example.com", custom.as_str())
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "reads the public beta channel and verifies its signed payload"]
+    async fn official_channel_matches_this_release() {
+        let settings = Settings::default();
+        let data = read(&settings, "latest.json", 16384).await.unwrap();
+        let release = Release::parse(&data, OFFICIAL_KEY.trim()).unwrap();
+        assert_eq!(release.label, VERSION);
+        let bytes = read(
+            &settings,
+            &format!("molvi-desktop-{VERSION}.exe"),
+            release.size,
+        )
+        .await
+        .unwrap();
+        release.verify(&bytes).unwrap();
+    }
+
     #[test]
     fn rejects_downgrades_wrong_key_and_tampering() {
         let key = Ed25519KeyPair::from_seed_unchecked(&[42; 32]).unwrap();

@@ -302,9 +302,9 @@ This inventory records upstream declarations. A release still needs a review of 
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | mio | 1.2.4 | MIT |
-| molvi-core | 0.1.1 | MIT OR Apache-2.0 |
-| molvi-desktop | 0.1.1 | MIT OR Apache-2.0 |
-| molvi-mobile | 0.1.1 | MIT OR Apache-2.0 |
+| molvi-core | 0.1.2 | MIT OR Apache-2.0 |
+| molvi-desktop | 0.1.2 | MIT OR Apache-2.0 |
+| molvi-mobile | 0.1.2 | MIT OR Apache-2.0 |
 | moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 |
 | muda | 0.19.3 | Apache-2.0 OR MIT |
 | naga | 30.0.1 | MIT OR Apache-2.0 |

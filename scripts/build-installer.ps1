@@ -3,7 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$PackageDir,
-    [string]$MakeNSIS
+    [string]$MakeNSIS,
+    [string]$SigningThumbprint
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -142,7 +143,14 @@ Write-Host "Verified isolated install, busy-file refusal, upgrade and removal fo
 
 $setupName = "$name-setup.exe"
 $output = Join-Path $qa $setupName
+if ($SigningThumbprint) {
+    $payload = Get-AuthenticodeSignature -LiteralPath (Join-Path $source 'molvi-desktop.exe')
+    if ($payload.Status -ne 'Valid' -or $payload.SignerCertificate.Thumbprint -ne $SigningThumbprint) {
+        throw 'Sign the packaged application with the same certificate first.'
+    }
+}
 New-MolviSetup $output
+if ($SigningThumbprint) { & "$PSScriptRoot/authenticode.ps1" -File $output -Thumbprint $SigningThumbprint }
 $hash = (Get-FileHash -LiteralPath $output).Hash.ToLowerInvariant()
 $dest = Join-Path $package $setupName
 Copy-Item -LiteralPath $output -Destination $dest

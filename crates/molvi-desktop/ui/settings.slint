@@ -892,32 +892,33 @@ export component SettingsWindow inherits Window {
                     }
                     SettingsCard {
                         HorizontalLayout {
-                            spacing: 12px;
-                            VerticalLayout {
-                                spacing: 4px;
-                                horizontal-stretch: 1;
-                                Text { text: "Свой канал обновлений"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
-                                Text {
-                                    text: root.auto_update_enabled ? "Проверка при запуске включена" : "Проверка только вручную";
-                                    color: SettingsColors.secondary;
-                                }
+                            spacing: 10px;
+                            Text {
+                                text: root.update_channel == "" && root.update_public_key == "" ? "Обновления · открытая бета" : "Свой канал обновлений";
+                                color: SettingsColors.text; font-size: 15px; font-weight: 600;
+                                vertical-alignment: center; horizontal-stretch: 1;
                             }
-                            if !root.auto_update_enabled && root.update_channel == "" && root.update_public_key == "" : SettingsAction {
-                                label: root.edit-update-channel ? "Свернуть" : "Настроить канал";
+                            SettingsAction {
+                                label: root.edit-update-channel ? "Свернуть" : "Сменить канал";
+                                enabled: !root.update_busy;
                                 clicked => { root.edit-update-channel = !root.edit-update-channel; }
                             }
                         }
-                        if root.edit-update-channel || root.auto_update_enabled || root.update_channel != "" || root.update_public_key != "" : VerticalLayout {
+                        CheckBox { text: "Проверять при запуске"; checked <=> root.auto_update_enabled; }
+                        Text {
+                            text: "Загрузка и замена файла программы только после подтверждения. Подпись проверяется автоматически.";
+                            wrap: word-wrap; color: SettingsColors.secondary;
+                        }
+                        if root.edit-update-channel : VerticalLayout {
                             spacing: 8px;
                             Text {
-                                text: "Канал заменяет только файл программы. Сверьте ключ с издателем, укажите адрес и нажмите «Сохранить». Установка требует подтверждения.";
+                                text: "Для своего канала укажите адрес и проверенный ключ издателя. Чтобы вернуться к каналу Molvi Flow, очистите оба поля и сохраните настройки.";
                                 wrap: word-wrap; color: SettingsColors.secondary;
                             }
                             LineEdit { text <=> root.update_channel; placeholder-text: "Адрес HTTPS или полный путь к папке"; enabled: !root.update_busy; }
-                            LineEdit { text <=> root.update_public_key; placeholder-text: "Открытый ключ издателя (Ed25519, 64 знака)"; enabled: !root.update_busy; }
-                            CheckBox { text: "Проверять этот канал при запуске"; checked <=> root.auto_update_enabled; }
+                            LineEdit { text <=> root.update_public_key; placeholder-text: "Открытый ключ Ed25519"; enabled: !root.update_busy; }
                         }
-                        if root.update_available || root.update_busy || root.update_status != "" || (root.update_channel != "" && root.update_public_key != "") : HorizontalLayout {
+                        HorizontalLayout {
                             spacing: 10px;
                             SettingsAction {
                                 label: root.update_available ? "Установить…" : "Проверить сейчас";

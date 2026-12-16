@@ -20,7 +20,7 @@ REQUIRED = {
 }
 PRIVATE_DIRS = {".git", ".gradle", ".venv", "__pycache__", "dist", "target", "target-lite"}
 FORBIDDEN = re.compile(
-    r"\.(?:key|pem|pfx|p12|pk8|der|jks|keystore|log|dmp|dump|part|pyc|pdb|exe|dll|msi|apk|aab"
+    r"\.(?:key|pem|dpapi|pfx|p12|pk8|der|jks|keystore|log|dmp|dump|part|pyc|pdb|exe|dll|msi|apk|aab"
     r"|wav|pcm|flac|mp3|m4a|ogg|webm|onnx(?:\.data)?|gguf|safetensors|tflite"
     r"|(?:db|sqlite3?)(?:-.*)?|zip|7z|rar|tar(?:\.gz)?|tgz)$"
 )

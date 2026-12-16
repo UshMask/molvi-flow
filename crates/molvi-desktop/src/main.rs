@@ -513,7 +513,7 @@ async fn main() -> Result<()> {
                         return;
                     }
                     let changed = settings_state.lock().unwrap().update_public_key != key.trim();
-                    if changed && !retention::confirm(&format!("Доверять этому ключу издателя для установки программ? Сверьте его с издателем.\n\n{}",key.trim())) {
+                    if changed && !key.trim().is_empty() && !retention::confirm(&format!("Доверять этому ключу издателя для установки программ? Сверьте его с издателем.\n\n{}",key.trim())) {
                         sw.set_settings_status("Изменение ключа отменено".into());
                         return;
                     }

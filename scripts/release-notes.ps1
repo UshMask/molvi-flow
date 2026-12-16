@@ -1,0 +1,24 @@
+param(
+    [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
+    [Parameter(Mandatory)][string]$Destination
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$log = Get-Content -Raw -LiteralPath (Join-Path $root 'CHANGELOG.md')
+$section = [regex]::Match($log, "(?ms)^## $([regex]::Escape($Version))\s[^\n]*\n(.*?)(?=^## |\z)")
+if (!$section.Success) { throw 'Missing changelog entry' }
+$url = "https://github.com/UshMask/molvi-flow"
+$asset = "$url/releases/download/v$Version/MolviFlow-$Version-windows-x64"
+@"
+**[Скачать для Windows x64]($asset-setup.exe)** · [Переносной ZIP]($asset.zip) · [SHA-256]($url/releases/download/v$Version/SHA256SUMS.txt)
+
+Завершите предыдущую версию через значок в трее. Запустите установщик или распакуйте ZIP целиком в новую папку. Для локальной диктовки установите GigaAM v4 (около 243 МБ) через мастер. Ключ API не требуется.
+
+### Изменения в $Version
+
+$($section.Groups[1].Value.Trim())
+
+При необходимости установите [Microsoft Visual C++ x64](https://aka.ms/vc14/vc_redist.x64.exe). Сверьте SHA-256 перед запуском. Подпись канала обновлений и сертификат Windows проверяются отдельно.
+
+[Инструкция со скриншотами]($url/blob/v$Version/docs/quickstart.md) · [English]($url/blob/main/README.en.md) · [Сообщить об ошибке]($url/issues/new/choose)
+"@ | Set-Content -LiteralPath $Destination -Encoding utf8NoBOM

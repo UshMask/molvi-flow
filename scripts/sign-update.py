@@ -39,15 +39,19 @@ def generate(path: Path) -> None:
     if not path.parent.is_dir():
         raise ValueError("Create a private directory before generating a signing key")
     key = Ed25519PrivateKey.generate()
+    secret = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    if path.suffix.lower() == ".dpapi":
+        import win32crypt
+        secret = win32crypt.CryptProtectData(secret, "Molvi Flow updates", None, None, None, 1)
     # Create exclusively. Windows inherits the access list of the private
     # directory; on POSIX the file has owner read/write permissions only.
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     with os.fdopen(os.open(path, flags, 0o600), "wb") as stream:
-        stream.write(key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        ))
+        stream.write(secret)
         stream.flush()
         os.fsync(stream.fileno())
     print(public_hex(key))
@@ -58,6 +62,9 @@ def load_key(path: Path) -> Ed25519PrivateKey:
         data = stream.read(16385)
     if len(data) > 16384:
         raise ValueError("Unexpected signing key size")
+    if path.suffix.lower() == ".dpapi":
+        import win32crypt
+        _, data = win32crypt.CryptUnprotectData(data, None, None, None, 1)
     key = serialization.load_pem_private_key(data, password=None)
     if not isinstance(key, Ed25519PrivateKey):
         raise ValueError("Expected a PKCS#8 Ed25519 private key")

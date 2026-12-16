@@ -1,7 +1,7 @@
 # Build and validate a local Windows x64 ZIP. Does not publish or install.
 # Run with PowerShell 7.4+ from a Windows x64 Rust environment.
 #Requires -Version 7.4
-param([string]$LlamaArchive)
+param([string]$LlamaArchive, [string]$SigningThumbprint)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $root
@@ -31,9 +31,11 @@ try {
     if ([BitConverter]::ToUInt32($binary, $pe) -ne 0x4550 -or
         [BitConverter]::ToUInt16($binary, $pe + 4) -ne 0x8664) { throw 'Expected an x64 PE.' }
     $binary = $null
-    $expected = (Get-FileHash -LiteralPath $exe).Hash
     New-Item -ItemType Directory -Path $stage | Out-Null
     Copy-Item -LiteralPath $exe, $dll -Destination $stage
+    $stagedExe = Join-Path $stage 'molvi-desktop.exe'
+    if ($SigningThumbprint) { & "$PSScriptRoot/authenticode.ps1" -File $stagedExe -Thumbprint $SigningThumbprint }
+    $expected = (Get-FileHash -LiteralPath $stagedExe).Hash
     $entries = @(
         'LICENSE-MIT', 'LICENSE-APACHE', 'THIRD_PARTY_NOTICES.md', 'PRIVACY.md', 'SECURITY.md',
         'docs/MODELS.md', 'docs/architecture/DEPENDENCY_LICENSES.md',

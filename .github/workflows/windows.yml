@@ -1,6 +1,8 @@
 name: Windows
 on:
+  workflow_dispatch:
   push:
+    paths-ignore: ["**/*.md", "site/**", "distribution/**", "docs/media/**", ".github/workflows/pages.yml"]
     branches: [main, next]
     tags: ["v*"]
   pull_request:
@@ -14,11 +16,12 @@ jobs:
   rust:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.96.0
           components: rustfmt, clippy
       - name: Test source publication rules
         run: python scripts/test_public.py
@@ -47,12 +50,47 @@ jobs:
           cargo test --workspace --locked
       - name: Build workspace
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        run: cargo build --release --locked
+        run: cargo build --workspace --locked
       - name: Verify the Windows archive and installer on release tags
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
+          $version = (cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'molvi-desktop' | Select-Object -ExpandProperty version
+          if ("v$version" -cne $env:GITHUB_REF_NAME) { throw 'Tag does not match Cargo.toml' }
           ./scripts/package-windows.ps1
           $packages = @(Get-ChildItem dist -Directory -Filter 'MolviFlow-*-windows-x64-*')
           if ($packages.Count -ne 1) { throw 'Expected one Windows package.' }
           ./scripts/build-installer.ps1 -PackageDir $packages[0].FullName
+          ./scripts/release-notes.ps1 -Version $version -Destination (Join-Path $packages[0].FullName 'notes.md')
+      - name: Save tested release files
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          path: dist/MolviFlow-*-windows-x64-*/*
+          if-no-files-found: error
+          retention-days: 14
+  draft:
+    needs: rust
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64
+      - name: Prepare beta without overwriting an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Existing release preserved."
+            exit 0
+          fi
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
+            --title "Molvi Flow ${GITHUB_REF_NAME#v} · Windows x64" --notes-file notes.md \
+            MolviFlow-*-windows-x64-setup.exe MolviFlow-*-windows-x64.zip SHA256SUMS.txt

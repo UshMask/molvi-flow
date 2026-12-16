@@ -69,7 +69,9 @@ pub struct VoiceActivityDetector {
 fn acoustic_bounds(samples: &[f32]) -> Option<(usize, usize)> {
     const FRAME: usize = VAD_FRAME_SIZE;
     let levels: Vec<f32> = samples
-        .chunks_exact(FRAME)
+        .as_chunks::<FRAME>()
+        .0
+        .iter()
         .map(|frame| {
             let mean = frame.iter().sum::<f32>() / FRAME as f32;
             (frame.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / FRAME as f32).sqrt()

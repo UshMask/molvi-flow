@@ -1,34 +1,111 @@
 'use strict';
 const $ = selector => document.querySelector(selector);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const modes = [...document.querySelectorAll('.modes button')];
 const steps = [...document.querySelectorAll('li button')];
-const demos = [
-  ['Встреча в пятницу в десять утра.', 'Пример без микрофона. Попробуйте переключить режим.'],
-  ['Отправь отчёт в Telegram до обеда.', 'Исходная фраза «Ну типа отправь отчёт в телеграм до обеда».'],
-  ['The meeting is on Friday at ten.', 'Перевод с русского на английский. В приложении нужна модель перевода.']
-];
-let choice = 0, timer;
+const scene = $('#demo'), rig = $('.rig'), handle = $('#play');
+const hint = $('#explain'), phrase = $('#phrase');
+const sample = 'Перенеси встречу в Zoom на пятницу.';
+let timer, drag, x = 0, y = 0, moved = false;
 function show(buttons, selected) {
   buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === selected)));
 }
-function play(i) {
+function play(sentence = sample) {
   clearInterval(timer);
-  choice = i;
-  show(modes, i);
-  const [sentence, hint] = demos[i];
-  $('#explain').textContent = hint;
-  const phrase = $('#phrase');
-  if (reduced.matches) { phrase.textContent = sentence; return; }
-  let n = 0;
-  phrase.textContent = '';
-  timer = setInterval(() => {
-    phrase.textContent = sentence.slice(0, ++n);
-    if (n >= sentence.length) clearInterval(timer);
-  }, 43);
+  phrase.replaceChildren();
+  const words = sentence.split(' ');
+  function next() {
+    const word = document.createElement('span');
+    word.textContent = words.shift();
+    phrase.append(word);
+    if (words.length) phrase.append(' ');
+    else clearInterval(timer);
+  }
+  if (reduced.matches) phrase.textContent = sentence;
+  else {
+    timer = setInterval(next, 320);
+    next();
+  }
 }
-modes.forEach((btn, i) => btn.onclick = () => play(i));
-$('#play').onclick = () => play(choice);
+function move(left, top) {
+  const maxX = Math.max(0, (scene.clientWidth - rig.offsetWidth) / 2 - 6);
+  const maxY = Math.max(0, (scene.clientHeight - rig.offsetHeight) / 2 - 6);
+  x = Math.max(-maxX, Math.min(maxX, left));
+  y = Math.max(-maxY, Math.min(maxY, top));
+  rig.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+}
+handle.onpointerdown = e => {
+  if (!e.isPrimary || e.button !== 0) return;
+  drag = {id:e.pointerId, startX:e.clientX, startY:e.clientY, x, y};
+  moved = false;
+  e.target.setPointerCapture(e.pointerId);
+};
+handle.onpointermove = e => {
+  if (!drag || drag.id !== e.pointerId) return;
+  const dx = e.clientX-drag.startX, dy = e.clientY-drag.startY;
+  if (!moved && Math.hypot(dx,dy) < 4) return;
+  moved = true;
+  move(drag.x+dx,drag.y+dy);
+};
+handle.onlostpointercapture = () => { drag = null; };
+handle.onkeydown = e => {
+  const delta = {ArrowLeft:[-24,0],ArrowRight:[24,0],ArrowDown:[0,14],ArrowUp:[0,-14]}[e.key];
+  if (!delta) return;
+  e.preventDefault();
+  move(x+delta[0],y+delta[1]);
+};
+const pin = $('#pin'), fold = $('#fold');
+function unfold() {
+  rig.classList.remove('folded');
+  fold.setAttribute('aria-pressed','false');
+  fold.textContent = 'Свернуть текст';
+}
+function replay() {
+  if (!rig.classList.contains('pinned')) move(0,0);
+  unfold();
+  hint.textContent = 'Демо без микрофона. Потяните островок за любую кнопку.';
+  play();
+}
+handle.addEventListener('click', e => {
+  if (moved && e.detail) e.stopPropagation();
+  moved = false;
+}, true);
+$('#mic').onclick = replay;
+$('#tack').onclick = () => pin.click();
+$('#appearance').onclick = e => {
+  const compact = handle.classList.toggle('compact');
+  e.currentTarget.setAttribute('aria-pressed',String(compact));
+  move(x,y);
+  hint.textContent = 'В настройках внешнего вида можно изменить размер, прозрачность и тему.';
+};
+$('#translate').onclick = () => {
+  unfold();
+  hint.textContent = 'Пример перевода. В программе сначала выберите модель перевода.';
+  play('Move the Zoom meeting to Friday.');
+};
+$('#edit').onclick = () => {
+  unfold();
+  hint.textContent = 'Пример вежливой просьбы. Стиль правки можно задать в сценарии.';
+  play('Перенесите, пожалуйста, встречу на пятницу.');
+};
+$('#repeat').onclick = replay;
+fold.onclick = () => {
+  if (rig.classList.contains('folded')) {
+    unfold();
+    hint.textContent = 'Черновик снова виден. Демо работает без микрофона.';
+  } else {
+    rig.classList.add('folded');
+    fold.setAttribute('aria-pressed','true');
+    fold.textContent = 'Показать текст';
+    hint.textContent = 'Текст скрыт. В приложении диктовка продолжается.';
+  }
+};
+pin.onclick = () => {
+  const pinned = rig.classList.toggle('pinned');
+  pin.setAttribute('aria-pressed', String(pinned));
+  $('#tack').setAttribute('aria-pressed', String(pinned));
+  pin.textContent = pinned ? 'Открепить' : 'Закрепить';
+  hint.textContent = pinned ? 'Позиция сохранится при повторе. Островок можно передвигать.' : 'При повторе островок вернётся в центр примера.';
+};
 steps.forEach((btn, i) => btn.onclick = () => {
   show(steps, i);
   $('#shot').src = 'media/' + ['quick-mic','examples','quick-success'][i] + '.png';
@@ -40,6 +117,7 @@ const draft = $('.draft');
 let width, height, previous = -100, raf, visible = false;
 function resize() {
   const scale = Math.min(window.devicePixelRatio || 1, 2);
+  move(x,y);
   width = canvas.clientWidth;
   height = canvas.clientHeight;
   canvas.width = width * scale;
@@ -93,7 +171,7 @@ function toggle() {
 }
 new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; toggle(); }).observe(canvas);
 document.addEventListener('visibilitychange', toggle);
-reduced.addEventListener('change', () => { toggle(); play(choice); });
+reduced.addEventListener('change', () => { toggle(); play(); });
 new ResizeObserver(resize).observe(canvas);
 resize();
-play(0);
+play();

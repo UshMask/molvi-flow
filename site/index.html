@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Molvi Flow — голосовой ввод для Windows</title>
-<meta name="description" content="Диктуйте на русском и английском прямо в поле ввода. Локальное распознавание GigaAM, перевод, словарь и открытый исходный код.">
+<title>Molvi Flow — точная диктовка на русском с GigaAM v4</title>
+<meta name="description" content="Голосовой ввод для Windows с российской моделью GigaAM v4 от Сбера. Живой текст над подвижным островком, личный словарь и локальное распознавание на русском и английском.">
 <meta name="theme-color" content="#0b1016">
 <meta property="og:image" content="https://ushmask.github.io/molvi-flow/media/cover.png">
-<meta property="og:title" content="Molvi Flow — голосовой ввод для Windows">
+<meta property="og:title" content="Molvi Flow — точная диктовка на русском с GigaAM v4">
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
 <script src="demo.js" defer></script>
@@ -15,40 +15,75 @@
 <body>
 <header class="wrap">
 <a href="./" class="brand"><img src="icon.png" alt="" width="34" height="34">Molvi Flow</a>
-<nav><a href="#demo">Возможности</a><a href="#start">Установка</a><a href="#faq">Вопросы</a></nav>
+<nav><a href="#accuracy">Точность</a><a href="#demo">Островок</a><a href="#start">Установка</a><a href="#faq">Вопросы</a></nav>
 <div class="external"><a href="https://github.com/UshMask/molvi-flow/blob/main/README.en.md" lang="en" aria-label="English guide">EN</a><a href="https://github.com/UshMask/molvi-flow">GitHub ↗</a></div>
 </header>
 <main>
 <section class="hero">
 <a class="version" href="https://github.com/UshMask/molvi-flow/releases/tag/v@VERSION@"><i></i>Открытая бета @VERSION@ <span>·</span> Windows x64</a>
-<h1>Говорите.<br><em>Текст появится сам.</em></h1>
-<p>Удерживайте правый Alt и диктуйте. Отпустите клавишу,<br class="wide"> и текст появится там, где стоит курсор.</p>
+<h1>Точная диктовка<br><em>с GigaAM v4</em></h1>
+<p>Российская модель Сбера распознаёт русскую и английскую речь на вашем ПК. Слова появляются над островком, пока вы говорите.</p>
+<a class="compare" href="#accuracy">Тест Сбера на русском · у GigaAM v4 CTC в 2,5 раза меньше ошибок, чем у Whisper large-v3 ↓</a>
 <div class="actions">
 <a class="primary" href="@BASE@-setup.exe"><svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor"><path d="M1 1h8v8H1zM11 1h8v8h-8zM1 11h8v8H1zM11 11h8v8h-8z"/></svg>Скачать для Windows</a>
 <a class="secondary" href="@BASE@.zip">Переносной ZIP <span>↓</span></a>
 </div>
 <div class="scene" id="demo">
 <canvas aria-hidden="true"></canvas>
-<div class="draft"><span id="phrase">Встреча в пятницу в десять утра.</span><b></b></div>
-<button id="play" aria-label="Повторить демонстрацию" title="Повторить демонстрацию"><img src="media/island.png" width="264" height="57" alt="Островок Molvi Flow"></button>
+<div class="rig">
+<div class="draft"><span id="phrase">Перенеси встречу в Zoom на пятницу.</span><b></b></div>
+<div id="play" role="group" aria-label="Островок. Перемещайте мышью или стрелками">
+<img src="media/island.png" draggable="false" width="264" height="57" alt="">
+<button id="appearance" aria-label="Изменить размер островка" title="Изменить размер" aria-pressed="false"></button>
+<button id="tack" aria-label="Закрепить островок" title="Закрепить островок" aria-pressed="false"></button>
+<button id="mic" aria-label="Повторить пример диктовки" title="Повторить пример"></button>
+<button id="translate" aria-label="Пример перевода" title="Пример перевода"></button>
+<button id="edit" aria-label="Пример редактирования" title="Пример редактирования"></button>
 </div>
-<div class="modes" role="group" aria-label="Режим демонстрации">
-<button aria-pressed="true">Диктовка</button><button aria-pressed="false">Правка</button><button aria-pressed="false">Перевод</button>
 </div>
-<p class="note" id="explain">Пример без микрофона. Попробуйте переключить режим.</p>
+</div>
+<div class="modes" role="group" aria-label="Управление демонстрацией">
+<button id="repeat">Повторить</button><button id="fold" aria-pressed="false">Свернуть текст</button><button id="pin" aria-pressed="false">Закрепить</button>
+</div>
+<p class="note" id="explain" aria-live="polite">Перетащите островок. Это пример без доступа к микрофону.</p>
 <noscript>Для интерактивного примера включите JavaScript. Скачать программу можно без него.</noscript>
 </section>
+<section class="wrap split" id="accuracy">
+<div><small>ТОЧНОСТЬ НА РУССКОМ</small><h2>Как часто модели ошибаются в словах?</h2>
+<p>При выборе модели мы смотрим, как часто она пропускает, заменяет или добавляет слова. В тестах Сбера на русской речи у GigaAM v4 CTC средняя частота таких ошибок в 2,5 раза ниже, чем у Whisper large-v3 в режиме автоопределения языка.</p>
+</div>
+<div class="chart">
+<h3>Средняя доля ошибок в словах (WER)</h3>
+<div class="stat"><strong>GigaAM v4 CTC</strong><strong>6,33%</strong></div><div class="bar best"></div>
+<div class="stat"><span>Whisper large-v3 · авто</span><strong>16,01%</strong></div><div class="bar"></div>
+<p>Чем меньше, тем лучше. <a href="https://huggingface.co/ai-sage/GigaAM-v4#russian-wer-">Данные разработчиков GigaAM ↗</a></p>
+<p>Сравнивалась расшифровка целых записей. В Molvi Flow работает компактная версия INT8. Для живого черновика и готовых приложений эти цифры могут отличаться.</p>
+</div>
+</section>
+<section class="wrap split controls">
+<div><small>ЖИВОЙ ТЕКСТ</small><h2>Слова перед глазами.<br>Курсор на месте.</h2><p>Удерживайте правый Alt. Смотрите, как черновик уточняется по мере диктовки. Отпустите клавишу, чтобы вставить итоговый текст в активное поле.</p></div>
+<div class="options">
+<article><h3>Переместите островок</h3><p>Потяните за любую кнопку, даже за микрофон. Подвиньте островок к краю экрана или оставьте рядом с документом.</p></article>
+<article><h3>Сверните черновик</h3><p>Спрячьте строку с текстом, не прерывая запись. Закрепите островок булавкой, чтобы он оставался на экране между диктовками.</p></article>
+<article><h3>Подстройте под себя</h3><p>Выберите тему, размер и прозрачность в настройках внешнего вида. Для живого текста нужна установленная локальная модель.</p></article>
+</div></section>
+<section class="wrap split words">
+<div><small>СЛОВАРЬ</small><h2>Ваши имена и термины</h2><p>Сохраните нужное написание один раз. В личном словаре можно задать замену для одного приложения или для всех сразу.</p></div>
+<div class="example"><small>ПРИМЕР ПРАВИЛА</small>
+<p>Открой <del>молви флоу</del> и начни диктовку.</p>
+<p>Открой <em>Molvi Flow</em> и начни диктовку.</p>
+<p class="detail">На 15 синтетических записях две словарные пары снизили число ошибок с 10 до 4 на 88 эталонных словах. <a href="https://github.com/UshMask/molvi-flow/blob/main/docs/ASR-BENCHMARK.md">Как мы проверяли ↗</a></p></div></section>
 <section class="about wrap">
-<article><span>01</span><h2>Диктуйте локально</h2><p>Модель GigaAM v4 распознаёт русскую и английскую речь на компьютере. После установки модели интернет для диктовки не нужен.</p></article>
-<article><span>02</span><h2>Добавляйте свои слова</h2><p>Укажите, как писать имя, термин или название проекта. В словаре можно задать правило для конкретного приложения.</p></article>
-<article><span>03</span><h2>Правьте и переводите</h2><p>Выделите фразу и нажмите Alt + U. Для обработки выберите локальную модель или подключите облачный сервис.</p></article>
+<article><span>01</span><h2>Свои сценарии</h2><p>Для заметок оставьте только диктовку. Для писем добавьте правку или перевод. Сценарий можно привязать к приложению.</p></article>
+<article><span>02</span><h2>Выбор моделей</h2><p>Начните с GigaAM v4. Для других языков есть многоязычная модель. Для обработки текста можно выбрать локальную модель, свой сервер или облачный сервис.</p></article>
+<article><span>03</span><h2>Контроль данных</h2><p>Локальная диктовка работает без сети после установки модели. Историю можно отключить. Облачные функции подключаются отдельно.</p></article>
 </section>
 <section id="start" class="wrap">
 <div><small>ПЕРВЫЙ ЗАПУСК</small><h2>От установки <br>до первой фразы</h2>
 <ol>
 <li><button aria-pressed="true">Выберите клавишу</button><p>Запустите установщик, откройте Molvi Flow через «Пуск». Проверьте микрофон и выберите удобную клавишу.</p></li>
 <li><button aria-pressed="false">Попробуйте на примере</button><p>В мастере есть примеры без записи. Посмотрите, как меняется фраза после исправления терминов.</p></li>
-<li><button aria-pressed="false">Продиктуйте первую фразу</button><p>Установите GigaAM v4 (около 243 МБ) и запишите пробную фразу. После мастера откройте Блокнот и удерживайте выбранную клавишу.</p></li>
+<li><button aria-pressed="false">Продиктуйте первую фразу</button><p>Установите GigaAM v4 (около 243 МБ). Прочитайте фразу из мастера и сравните её с результатом. Попробуйте свои имена и термины.</p></li>
 </ol></div>
 <figure><img id="shot" src="media/quick-mic.png" width="850" height="600" alt="Мастер выбора микрофона и клавиши"><figcaption>Мастер настройки Molvi Flow</figcaption></figure>
 </section>
@@ -58,7 +93,7 @@
 <details><summary>Программа бесплатная?</summary><p>Да. Код открыт под MIT или Apache 2.0. Для локальной диктовки ключ не нужен. Если подключить облачные сервисы, у них могут быть свои тарифы.</p></details>
 <details><summary>Куда попадают голос и текст?</summary><p>При локальном распознавании аудио остаётся на компьютере. Облачные сервисы получают звук или текст, если вы их выбрали. По умолчанию история текстов хранится 30 дней. Сохранение можно отключить. <a href="https://github.com/UshMask/molvi-flow/blob/main/PRIVACY.md">Подробнее о данных</a></p></details>
 <details><summary>Что делать, если Windows показывает предупреждение?</summary><p>У этой беты пока нет сертификата издателя Windows. Сверьте SHA-256 файла по <a href="https://github.com/UshMask/molvi-flow/releases/tag/v@VERSION@">странице выпуска</a>. Если система сообщает об отсутствии MSVCP140 или VCRUNTIME140, понадобится <a href="https://aka.ms/vc14/vc_redist.x64.exe">Microsoft Visual C++ x64</a>.</p></details>
-<details><summary>Как обновиться?</summary><p>В версии 0.1.2 откройте «О программе» и нажмите «Проверить сейчас». Проверка при запуске включается отдельно. Обновление EXE требует подтверждения. Для замены всех компонентов завершите программу через трей и запустите новый установщик.</p></details>
+<details><summary>Как обновиться?</summary><p>Начиная с версии 0.1.2, откройте «О программе» и нажмите «Проверить сейчас». Проверка при запуске включается отдельно. Обновление EXE требует подтверждения. Для замены всех компонентов завершите программу через трей и запустите новый установщик.</p></details>
 <details><summary>Где задать вопрос или сообщить об ошибке?</summary><p>Если нужна помощь с настройкой, <a href="https://github.com/UshMask/molvi-flow/discussions/categories/q-a">задайте вопрос в обсуждениях</a>. Для отчёта об ошибке опишите шаги в <a href="https://github.com/UshMask/molvi-flow/issues/new/choose">GitHub Issues</a> на вымышленном примере. Не прикладывайте личные записи и ключи. Для уязвимостей используйте <a href="https://github.com/UshMask/molvi-flow/security/advisories/new">закрытый отчёт</a>.</p></details>
 </div>
 </section></main>

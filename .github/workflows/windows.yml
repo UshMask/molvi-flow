@@ -96,4 +96,4 @@ jobs:
           sha256sum --check SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
             --title "Molvi Flow ${GITHUB_REF_NAME#v} · Windows x64" --notes-file notes.md \
-            MolviFlow-*-windows-x64-setup.exe MolviFlow-*-windows-x64.zip SHA256SUMS.txt
+            MolviFlow-*-windows-x64-setup.msi MolviFlow-*-windows-x64-setup.msi.sha256 MolviFlow-*-windows-x64.zip SHA256SUMS.txt

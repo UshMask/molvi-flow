@@ -25,7 +25,7 @@
 <p>Российская модель Сбера распознаёт русскую и английскую речь на вашем ПК. Слова появляются над островком, пока вы говорите.</p>
 <a class="compare" href="#accuracy">Тест Сбера на русском · у GigaAM v4 CTC в 2,5 раза меньше ошибок, чем у Whisper large-v3 ↓</a>
 <div class="actions">
-<a class="primary" href="@BASE@-setup.exe"><svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor"><path d="M1 1h8v8H1zM11 1h8v8h-8zM1 11h8v8H1zM11 11h8v8h-8z"/></svg>Скачать для Windows</a>
+<a class="primary" href="@BASE@-setup.msi"><svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor"><path d="M1 1h8v8H1zM11 1h8v8h-8zM1 11h8v8H1zM11 11h8v8h-8z"/></svg>Скачать для Windows</a>
 <a class="secondary" href="@BASE@.zip">Переносной ZIP <span>↓</span></a>
 </div>
 <div class="scene" id="demo">
@@ -81,7 +81,7 @@
 <section id="start" class="wrap">
 <div><small>ПЕРВЫЙ ЗАПУСК</small><h2>От установки <br>до первой фразы</h2>
 <ol>
-<li><button aria-pressed="true">Выберите клавишу</button><p>Запустите установщик, откройте Molvi Flow через «Пуск». Проверьте микрофон и выберите удобную клавишу.</p></li>
+<li><button aria-pressed="true">Выберите клавишу</button><p>Запустите MSI и откройте Molvi Flow через «Пуск». Проверьте микрофон и выберите удобную клавишу.</p></li>
 <li><button aria-pressed="false">Попробуйте на примере</button><p>В мастере есть примеры без записи. Посмотрите, как меняется фраза после исправления терминов.</p></li>
 <li><button aria-pressed="false">Продиктуйте первую фразу</button><p>Установите GigaAM v4 (около 243 МБ). Прочитайте фразу из мастера и сравните её с результатом. Попробуйте свои имена и термины.</p></li>
 </ol></div>
@@ -92,8 +92,8 @@
 <div>
 <details><summary>Программа бесплатная?</summary><p>Да. Код открыт под MIT или Apache 2.0. Для локальной диктовки ключ не нужен. Если подключить облачные сервисы, у них могут быть свои тарифы.</p></details>
 <details><summary>Куда попадают голос и текст?</summary><p>При локальном распознавании аудио остаётся на компьютере. Облачные сервисы получают звук или текст, если вы их выбрали. По умолчанию история текстов хранится 30 дней. Сохранение можно отключить. <a href="https://github.com/UshMask/molvi-flow/blob/main/PRIVACY.md">Подробнее о данных</a></p></details>
-<details><summary>Что делать, если Windows показывает предупреждение?</summary><p>У этой беты пока нет сертификата издателя Windows. Сверьте SHA-256 файла по <a href="https://github.com/UshMask/molvi-flow/releases/tag/v@VERSION@">странице выпуска</a>. Если система сообщает об отсутствии MSVCP140 или VCRUNTIME140, понадобится <a href="https://aka.ms/vc14/vc_redist.x64.exe">Microsoft Visual C++ x64</a>.</p></details>
-<details><summary>Как обновиться?</summary><p>Начиная с версии 0.1.2, откройте «О программе» и нажмите «Проверить сейчас». Проверка при запуске включается отдельно. Обновление EXE требует подтверждения. Для замены всех компонентов завершите программу через трей и запустите новый установщик.</p></details>
+<details><summary>Что делать, если Windows показывает предупреждение?</summary><p>У этой беты пока нет сертификата издателя Windows. Сверьте <a href="@BASE@-setup.msi.sha256">SHA-256 установщика MSI</a>. Для ZIP откройте <a href="https://github.com/UshMask/molvi-flow/releases/tag/v@VERSION@">страницу выпуска</a>. Если система сообщает об отсутствии MSVCP140 или VCRUNTIME140, понадобится <a href="https://aka.ms/vc14/vc_redist.x64.exe">Microsoft Visual C++ x64</a>.</p></details>
+<details><summary>Как обновиться?</summary><p>Начиная с версии 0.1.2, откройте «О программе» и нажмите «Проверить сейчас». Проверка при запуске включается отдельно. Обновление EXE требует подтверждения. Для замены всех компонентов завершите программу через трей и запустите MSI. Если старый EXE-установщик добавил Molvi Flow в «Установленные приложения» Windows, сначала удалите её там. Настройки и модели сохранятся.</p></details>
 <details><summary>Где задать вопрос или сообщить об ошибке?</summary><p>Если нужна помощь с настройкой, <a href="https://github.com/UshMask/molvi-flow/discussions/categories/q-a">задайте вопрос в обсуждениях</a>. Для отчёта об ошибке опишите шаги в <a href="https://github.com/UshMask/molvi-flow/issues/new/choose">GitHub Issues</a> на вымышленном примере. Не прикладывайте личные записи и ключи. Для уязвимостей используйте <a href="https://github.com/UshMask/molvi-flow/security/advisories/new">закрытый отчёт</a>.</p></details>
 </div>
 </section></main>

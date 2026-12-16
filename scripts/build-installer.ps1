@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$PackageDir,
-    [string]$MakeNSIS,
+    [string]$Wix,
     [string]$SigningThumbprint
 )
 $ErrorActionPreference = 'Stop'
@@ -30,18 +30,14 @@ $work = if ($package.StartsWith("$qaBase\", [StringComparison]::OrdinalIgnoreCas
 }
 $qa = Join-Path $work "setup-$([guid]::NewGuid().ToString('N').Substring(0,10))"
 New-Item -ItemType Directory -Path $qa | Out-Null
-if (!$MakeNSIS) {
-    $compiler = Join-Path $qa 'nsis.zip'
-    Invoke-WebRequest 'https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip' -OutFile $compiler
-    if ((Get-FileHash -LiteralPath $compiler).Hash -ne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') {
-        throw 'NSIS archive checksum mismatch.'
-    }
-    Expand-Archive -LiteralPath $compiler -DestinationPath $qa
-    $MakeNSIS = Join-Path $qa 'nsis-3.13/makensis.exe'
+if (!$Wix) {
+    $tools = Join-Path $qa 'tools'
+    & dotnet tool install wix --version 5.0.2 --tool-path $tools --source https://api.nuget.org/v3/index.json
+    if ($LASTEXITCODE) { throw 'WiX download failed.' }
+    $Wix = Join-Path $tools 'wix.exe'
 }
-$MakeNSIS = (Resolve-Path -LiteralPath $MakeNSIS).Path
-
-# Only let literal package member names enter the generated NSIS macro.
+$Wix = (Resolve-Path -LiteralPath $Wix).Path
+# Only explicit, literal package paths enter the MSI file and removal tables.
 $source = Join-Path $qa $name
 $archive = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
 $expected = @{}
@@ -63,85 +59,81 @@ try {
 foreach ($required in 'molvi-desktop.exe','DirectML.dll','local-ai\llama-server.exe','START-HERE.txt','LICENSE-MIT','LICENSE-APACHE','THIRD_PARTY_NOTICES.md') {
     if (!$expected.ContainsKey($required)) { throw "Missing $required" }
 }
-$size = [Math]::Ceiling((Get-ChildItem -LiteralPath $source -File -Recurse | Measure-Object Length -Sum).Sum / 1KB)
-$manifest = Join-Path $qa 'manifest.nsh'
-$dirs = Get-ChildItem -LiteralPath $source -Directory -Recurse | Sort-Object FullName -Descending
-@(
-    '!macro EachDirectory OP'
-    foreach ($dir in $dirs) {
-        '  !insertmacro ${OP} "' + [IO.Path]::GetRelativePath($source,$dir.FullName) + '"'
-    }
-    '!macroend'
-    '!macro EachFile OP'
-    foreach ($file in ($expected.Keys | Sort-Object)) {
-        '  !insertmacro ${OP} "' + $file + '"'
-    }
-    '  !insertmacro ${OP} "Uninstall.exe"'
-    '!macroend'
-) | Set-Content -LiteralPath $manifest -Encoding utf8BOM
-
-function New-MolviSetup([string]$OutputPath, [switch]$Isolated) {
-    $compileArgs = @(
-        '/V2', '/WX', '/INPUTCHARSET','UTF8', "/DVERSION=$version", "/DSIZE_KB=$size",
-        "/DMANIFEST=$manifest", "/DSOURCE=$source", "/DOUTPUT=$OutputPath",
-        "/DAPP_ICON=$root\crates\molvi-desktop\assets\molvi-flow.ico"
-    )
-    if ($Isolated) { $compileArgs += "/DQA_ROOT=$qa" }
-    $oldTemp, $oldTmp = $env:TEMP, $env:TMP
-    try {
-        $env:TEMP = $qa
-        $env:TMP = $qa
-        & $MakeNSIS @compileArgs "$PSScriptRoot\installer\windows.nsi"
-    } finally {
-        $env:TEMP = $oldTemp
-        $env:TMP = $oldTmp
-    }
-    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $OutputPath -PathType Leaf)) { throw 'NSIS compilation failed.' }
+function New-MolviSetup([string]$OutputPath, [string]$Tree, [string]$Release, [string]$TestId) {
+    $spec = "$OutputPath.wxs"
+    $options = @()
+    if ($TestId) { $options += @('--test-id', $TestId) }
+    & python "$PSScriptRoot/installer/windows_msi.py" $Tree $Release $spec @options
+    if ($LASTEXITCODE) { throw 'MSI generation failed.' }
+    & $Wix build -arch x64 -pdbtype none -intermediateFolder "$OutputPath.obj" $spec -o $OutputPath
+    if ($LASTEXITCODE -or !(Test-Path -LiteralPath $OutputPath -PathType Leaf)) { throw 'WiX compilation failed.' }
 }
 
-# The smoke binary has a fixed disposable path and no registry or shortcut code.
-function Invoke-MolviSetupTest([string]$Program, [int]$ExpectedCode = 0, [string]$Arguments = '/S') {
-    $process = Start-Process -FilePath $Program -ArgumentList $Arguments -WorkingDirectory $qa -WindowStyle Hidden -PassThru -Environment @{
-        TEMP = $qa
-        TMP = $qa
-        APPDATA = $qa
-        LOCALAPPDATA = $qa
-    }
-    if (!$process.WaitForExit(90000)) { throw 'Isolated installer timed out.' }
-    if ($process.ExitCode -ne $ExpectedCode) { throw "Setup returned $($process.ExitCode), expected $ExpectedCode" }
+# Use real per-user Windows Installer paths. A unique product family, shortcut,
+# registry and folder prevent collisions with the installed application.
+$id = [guid]::NewGuid().ToString('N').Substring(0,12)
+$installed = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "Programs\Molvi-Test-$id"
+$link = Join-Path ([Environment]::GetFolderPath('Programs')) "Molvi Test $id.lnk"
+if ((Test-Path -LiteralPath $installed) -or (Test-Path -LiteralPath $link)) { throw 'Unexpected test location.' }
+$testSetup = Join-Path $qa 'test.msi'
+$earlier = Join-Path $qa 'earlier.msi'
+$fixture = New-Item -ItemType Directory -Path "$qa/earlier"
+foreach ($file in 'molvi-desktop.exe','START-HERE.txt') {
+    Set-Content -LiteralPath (Join-Path $fixture.FullName $file) 'old'
 }
-$testSetup = Join-Path $qa 'isolated.exe'
-$installed = Join-Path $qa 'installed'
-New-MolviSetup $testSetup -Isolated
-Invoke-MolviSetupTest $testSetup
+New-MolviSetup $earlier $fixture.FullName '0.0.1' $id
+New-MolviSetup $testSetup $source $version $id
+
+function Invoke-SetupTest([string]$Action, [string]$Msi, [string]$Step, [int]$ExpectedCode = 0) {
+    $log = Join-Path $qa "$Step.log"
+    $argsLine = "$Action `"$Msi`" /qn /norestart /l*v `"$log`""
+    $process = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $argsLine -WindowStyle Hidden -PassThru -Wait
+    if ($process.ExitCode -ne $ExpectedCode) { throw "Windows Installer returned $($process.ExitCode) at $Step. See $log" }
+}
 function Assert-MolviPayload {
     foreach ($file in $expected.Keys) {
         if ((Get-FileHash -LiteralPath (Join-Path $installed $file)).Hash -ne $expected[$file]) { throw "Installed file mismatch: $file" }
     }
+    $target = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
+    if ($target -ne (Join-Path $installed 'molvi-desktop.exe')) { throw 'Start menu shortcut mismatch.' }
 }
-Assert-MolviPayload
-$sentinel = Join-Path $installed 'personal.txt'
-Set-Content -LiteralPath $sentinel 'keep'
-$marker = Join-Path $installed 'START-HERE.txt'
-Set-Content -LiteralPath $marker 'old'
-foreach ($file in 'molvi-desktop.exe','local-ai\llama-server.exe') {
-    $handle = [IO.File]::Open((Join-Path $installed $file), 'Open', 'Read', 'None')
-    try { Invoke-MolviSetupTest $testSetup 32 } finally { $handle.Dispose() }
-    if ((Get-Content -LiteralPath $marker) -ne 'old') { throw 'Update wrote files before checking locks.' }
-}
-Invoke-MolviSetupTest $testSetup
-Assert-MolviPayload
-# Run a copy synchronously, with _?= last and unquoted as required by NSIS.
-$remove = Join-Path $qa 'remove-test.exe'
-Copy-Item -LiteralPath (Join-Path $installed 'Uninstall.exe') -Destination $remove
-Invoke-MolviSetupTest $remove 0 "/S _?=$installed"
-$remaining = @(Get-ChildItem -LiteralPath $installed -Recurse -Force)
-if ($remaining.Count -ne 1 -or $remaining[0].FullName -ne $sentinel -or (Get-Content -LiteralPath $sentinel) -ne 'keep') {
-    throw 'Uninstall left unexpected files or removed unrelated content.'
-}
-Write-Host "Verified isolated install, busy-file refusal, upgrade and removal for $($expected.Count) package files."
 
-$setupName = "$name-setup.exe"
+$sentinel = Join-Path $installed 'personal.txt'
+$active = $null
+try {
+    Invoke-SetupTest '/i' $testSetup 'fresh'
+    $active = $testSetup
+    Assert-MolviPayload
+    Invoke-SetupTest '/x' $testSetup 'remove-fresh'
+    $active = $null
+    if ((Test-Path -LiteralPath $installed) -or (Test-Path -LiteralPath $link)) { throw 'Incomplete removal.' }
+
+    Invoke-SetupTest '/i' $earlier 'initial'
+    $active = $earlier
+    Set-Content -LiteralPath $sentinel 'keep'
+    Invoke-SetupTest '/i' $testSetup 'upgrade'
+    $active = $testSetup
+    Assert-MolviPayload
+    Invoke-SetupTest '/i' $earlier 'reject-downgrade' 1603
+    Assert-MolviPayload
+    Invoke-SetupTest '/x' $testSetup 'uninstall'
+    $active = $null
+    if ((Test-Path -LiteralPath $link) -or (Get-Content -LiteralPath $sentinel) -ne 'keep' -or
+        @(Get-ChildItem -LiteralPath $installed -Recurse -Force).Count -ne 1) { throw 'Unsafe uninstall.' }
+
+    # Legacy portable builds have no MSI product record.
+    Set-Content -LiteralPath (Join-Path $installed 'molvi-desktop.exe') 'portable'
+    Invoke-SetupTest '/i' $testSetup 'adopt-portable'
+    $active = $testSetup
+    Assert-MolviPayload
+} finally {
+    if ($active) { Invoke-SetupTest '/x' $active 'cleanup' }
+}
+if ((Get-Content -LiteralPath $sentinel) -ne 'keep') { throw 'Personal file missing.' }
+Remove-Item -LiteralPath $sentinel
+[IO.Directory]::Delete($installed, $false)
+Write-Host "Verified MSI upgrade, downgrade refusal, portable migration and removal for $($expected.Count) files."
+$setupName = "$name-setup.msi"
 $output = Join-Path $qa $setupName
 if ($SigningThumbprint) {
     $payload = Get-AuthenticodeSignature -LiteralPath (Join-Path $source 'molvi-desktop.exe')
@@ -149,13 +141,34 @@ if ($SigningThumbprint) {
         throw 'Sign the packaged application with the same certificate first.'
     }
 }
-New-MolviSetup $output
+New-MolviSetup $output $source $version $null
 if ($SigningThumbprint) { & "$PSScriptRoot/authenticode.ps1" -File $output -Thumbprint $SigningThumbprint }
+# Inspect the actual distributable, not just the temporary test product.
+$inspect = Join-Path $qa 'inspect'
+$review = Join-Path $qa 'review.wxs'
+& $Wix msi decompile $output -x $inspect -o $review
+if ($LASTEXITCODE) { throw 'Cannot inspect final MSI.' }
+[xml]$spec = Get-Content -Raw -LiteralPath $review
+$product = $spec.Wix.Package
+if ($product.Name -ne 'Molvi Flow' -or $product.Scope -ne 'perUser' -or $product.Version -ne $version -or
+    $product.SelectSingleNode(".//*[@Id='AppDir']").Name -ne 'Molviflow' -or
+    $product.SelectNodes(".//*[local-name()='CustomAction']").Count -ne 0) { throw 'Unexpected MSI identity or actions.' }
+$payloadDir = Join-Path $inspect 'File'
+if (@(Get-ChildItem -LiteralPath $payloadDir -File).Count -ne $expected.Count) { throw 'Wrong MSI payload count.' }
+foreach ($file in $expected.Keys) {
+    $relative = $file.Replace('\','/').ToLowerInvariant()
+    $digest = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($relative))
+    $key = 'F' + [Convert]::ToHexString($digest).Substring(0,24).ToLowerInvariant()
+    if ((Get-FileHash -LiteralPath (Join-Path $payloadDir $key)).Hash -ne $expected[$file]) {
+        throw "MSI payload mismatch: $file"
+    }
+}
 $hash = (Get-FileHash -LiteralPath $output).Hash.ToLowerInvariant()
 $dest = Join-Path $package $setupName
 Copy-Item -LiteralPath $output -Destination $dest
 if ((Get-FileHash -LiteralPath $dest).Hash -ne $hash) { throw 'Setup copy failed.' }
 $lines = @(Get-Content -LiteralPath $checksums | Where-Object { !$_.EndsWith("  $setupName") })
 ($lines + "$hash  $setupName") | Set-Content -LiteralPath $checksums -Encoding ascii
+"$hash  $setupName" | Set-Content -LiteralPath "$dest.sha256" -Encoding ascii
 Write-Host "Setup: $dest"
 Write-Host "Setup SHA256: $hash"

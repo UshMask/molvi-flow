@@ -52,7 +52,7 @@ class ChannelTest(unittest.TestCase):
         build.build(self.dest, self.archive, False)
         self.assertEqual((self.dest/'updates/molvi-desktop-2.0.1.exe').read_bytes(), b'MZsample')
         html = (self.dest / 'index.html').read_text(encoding='utf-8')
-        for ext in ['.zip', '-setup.exe']:
+        for ext in ['.zip', '-setup.msi', '-setup.msi.sha256']:
             self.assertIn(f'/v2.0.1/MolviFlow-2.0.1-windows-x64{ext}', html)
         self.assertFalse(any(f.suffix in {'.dpapi', '.dll'} for f in self.dest.rglob('*')))
 

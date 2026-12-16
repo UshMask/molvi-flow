@@ -10,9 +10,9 @@ if (!$section.Success) { throw 'Missing changelog entry' }
 $url = "https://github.com/UshMask/molvi-flow"
 $asset = "$url/releases/download/v$Version/MolviFlow-$Version-windows-x64"
 @"
-**[Скачать для Windows x64]($asset-setup.exe)** · [Переносной ZIP]($asset.zip) · [SHA-256]($url/releases/download/v$Version/SHA256SUMS.txt)
+**[Скачать MSI для Windows x64]($asset-setup.msi)** · [SHA-256 для MSI]($asset-setup.msi.sha256) · [Переносной ZIP]($asset.zip) · [SHA-256]($url/releases/download/v$Version/SHA256SUMS.txt)
 
-Завершите предыдущую версию через значок в трее. Запустите установщик или распакуйте ZIP целиком в новую папку. Для локальной диктовки установите GigaAM v4 (около 243 МБ) через мастер. Ключ API не требуется.
+Завершите предыдущую версию через значок в трее. Запустите MSI или распакуйте ZIP целиком в новую папку. Для локальной диктовки установите GigaAM v4 (около 243 МБ) через мастер. Ключ API не требуется.
 
 ### Изменения в $Version
 

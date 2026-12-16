@@ -14,9 +14,11 @@
 
 ## Скачать для Windows x64
 
-**[Скачать установщик Windows x64](https://github.com/UshMask/molvi-flow/releases/download/v0.1.3/MolviFlow-0.1.3-windows-x64-setup.exe)** · [Переносной ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.3/MolviFlow-0.1.3-windows-x64.zip) · [Бета 0.1.3 и SHA-256](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.3)
+**[Скачать MSI для Windows x64](https://github.com/UshMask/molvi-flow/releases/download/v0.1.3/MolviFlow-0.1.3-windows-x64-setup.msi)** · [Переносной ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.3/MolviFlow-0.1.3-windows-x64.zip) · [Бета 0.1.3 и SHA-256](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.3)
 
-Установщик добавит Molvi Flow в меню «Пуск». Для запуска без установки распакуйте весь ZIP в отдельную папку. Архивы **Source code** предназначены для разработчиков. У выпуска пока нет цифровой подписи издателя. Сверьте SHA-256 загрузки с `SHA256SUMS.txt` на странице выпуска.
+Закройте Molvi Flow через трей. Запустите MSI и откройте программу через меню «Пуск». Если прежний EXE-установщик уже зарегистрировал программу, сначала удалите её через «Установленные приложения» Windows. Профиль и модели сохранятся.
+
+Для запуска без установки распакуйте весь ZIP в отдельную папку. Архивы **Source code** предназначены для разработчиков. У выпуска пока нет цифровой подписи издателя. Для MSI используйте [отдельную сумму SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.3/MolviFlow-0.1.3-windows-x64-setup.msi.sha256). Для ZIP используйте `SHA256SUMS.txt` на странице выпуска.
 
 Если Windows сообщает об отсутствии MSVCP140 или VCRUNTIME140, установите [Microsoft Visual C++ Redistributable x64](https://aka.ms/vc14/vc_redist.x64.exe) и повторите запуск.
 
@@ -26,7 +28,7 @@
 Откройте PowerShell в папке загрузки и выполните команду.
 
 ```powershell
-Get-FileHash .\MolviFlow-0.1.3-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\MolviFlow-0.1.3-windows-x64-setup.msi -Algorithm SHA256
 ```
 
 Сравните все 64 символа с суммой для вашего файла. Для ZIP подставьте в команду его имя. Регистр букв не важен. Если суммы отличаются, не запускайте программу.

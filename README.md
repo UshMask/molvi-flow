@@ -1,16 +1,18 @@
+[![Molvi Flow — голосовой ввод для Windows x64](docs/media/cover.png)](https://ushmask.github.io/molvi-flow/)
+
+[![Windows CI](https://github.com/UshMask/molvi-flow/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/UshMask/molvi-flow/actions/workflows/windows.yml)
+[![Открытая бета](https://img.shields.io/badge/beta-0.1.2-85e6c6)](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.2)
+[![Лицензия](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-7dc7dc)](LICENSE-MIT)
+
+[Сайт и демо](https://ushmask.github.io/molvi-flow/) · [English guide](README.en.md) · [Инструкция](docs/quickstart.md) · [Планы](ROADMAP.md) · [Сборка](CONTRIBUTING.md)
+
 # Molvi Flow
 
-![Островок Molvi Flow с кнопкой диктовки в центре](docs/media/island.png)
+Поставьте курсор в нужное поле, удерживайте **правый Alt** и говорите. Когда отпустите клавишу, программа вставит текст. После установки модели GigaAM v4 диктовка на русском и английском работает локально без ключа API.
 
-**Голосовой ввод для Windows x64.** Поставьте курсор в нужное поле, удерживайте правый Alt и говорите. Когда отпустите клавишу, Molvi Flow вставит текст. С установленной GigaAM распознавание работает локально без ключа API.
+## Скачать для Windows x64
 
-[Первая диктовка](docs/quickstart.md) · [Выпуски Windows](https://github.com/UshMask/molvi-flow/releases) · [Решение проблем](docs/troubleshooting.md) · [Сборка из кода](CONTRIBUTING.md)
-
-*Offline dictation for Windows. Hold Right Alt to speak, release to insert text. Local speech recognition needs a downloaded model and no API key.*
-
-## Первая версия для Windows x64
-
-**[Скачать установщик Windows x64](https://github.com/UshMask/molvi-flow/releases/download/v0.1.1/MolviFlow-0.1.1-windows-x64-setup.exe)** · [Переносной ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.1/MolviFlow-0.1.1-windows-x64.zip) · [Бета 0.1.1 и SHA-256](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.1)
+**[Скачать установщик Windows x64](https://github.com/UshMask/molvi-flow/releases/download/v0.1.2/MolviFlow-0.1.2-windows-x64-setup.exe)** · [Переносной ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.2/MolviFlow-0.1.2-windows-x64.zip) · [Бета 0.1.2 и SHA-256](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.2)
 
 Установщик добавит Molvi Flow в меню «Пуск». Для запуска без установки распакуйте весь ZIP в отдельную папку. Архивы **Source code** предназначены для разработчиков. У выпуска пока нет цифровой подписи издателя. Сверьте SHA-256 загрузки с `SHA256SUMS.txt` на странице выпуска.
 
@@ -22,7 +24,7 @@
 Откройте PowerShell в папке загрузки и выполните команду.
 
 ```powershell
-Get-FileHash .\MolviFlow-0.1.1-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\MolviFlow-0.1.2-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 Сравните все 64 символа с суммой для вашего файла. Для ZIP подставьте в команду его имя. Регистр букв не важен. Если суммы отличаются, не запускайте программу.
@@ -74,7 +76,16 @@ Get-FileHash .\MolviFlow-0.1.1-windows-x64-setup.exe -Algorithm SHA256
 
 ## Обновление и обратная связь
 
-Завершите приложение через меню в трее и запустите новый установщик. Если используете переносную версию, распакуйте новый архив целиком. Пользовательские данные и модели лежат отдельно в `%APPDATA%\Molviflow`.
+В разделе **«О программе»** нажмите **«Проверить сейчас»**. Проверка при запуске включается отдельно. Перед заменой EXE программа проверяет подпись Ed25519 и запрашивает подтверждение. [Как устроен канал обновлений](docs/architecture/SIGNED-UPDATES.md).
+
+<details>
+<summary>Показать настройки обновления</summary>
+
+![Настройки официального канала обновлений](docs/media/updates.png)
+
+</details>
+
+Чтобы заменить все компоненты, завершите приложение через меню в трее и запустите новый установщик. Если используете переносную версию, распакуйте новый архив целиком. Пользовательские данные и модели лежат отдельно в `%APPDATA%\Molviflow`.
 
 Если что-то пошло не так, укажите в [Issues](https://github.com/UshMask/molvi-flow/issues/new/choose) версию Windows, модель и шаги для повторения на вымышленной фразе. Не прикладывайте историю, записи, ключи или снимки рабочего стола. Для сообщений об уязвимостях следуйте [инструкции](SECURITY.md).
 

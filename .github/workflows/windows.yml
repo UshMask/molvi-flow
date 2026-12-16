@@ -90,6 +90,9 @@ jobs:
             echo "Existing release preserved."
             exit 0
           fi
+          if [[ ! -f SHA256SUMS.txt ]]; then
+            cd MolviFlow-*-windows-x64-*
+          fi
           sha256sum --check SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
             --title "Molvi Flow ${GITHUB_REF_NAME#v} · Windows x64" --notes-file notes.md \

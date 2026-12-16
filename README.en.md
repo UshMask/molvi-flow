@@ -34,7 +34,7 @@ This beta has no Windows publisher certificate. Compare `Get-FileHash .\MolviFlo
 
 The built-in beta channel checks an Ed25519 signature before updating the executable. Use the installer or a fresh ZIP for changes to other components. User settings, history and models are stored separately under `%APPDATA%\Molviflow`.
 
-[Report a bug](https://github.com/UshMask/molvi-flow/issues/new/choose) using invented text. Omit keys, recordings, databases and private screenshots. [Report a vulnerability privately](https://github.com/UshMask/molvi-flow/security/advisories/new).
+[Ask a setup question](https://github.com/UshMask/molvi-flow/discussions/categories/q-a) or [report a bug](https://github.com/UshMask/molvi-flow/issues/new/choose) using invented text. Omit keys, recordings, databases and private screenshots. [Report a vulnerability privately](https://github.com/UshMask/molvi-flow/security/advisories/new).
 
 ## Build from source
 

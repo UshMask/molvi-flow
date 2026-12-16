@@ -30,6 +30,7 @@ jobs:
           archive="MolviFlow-$version-windows-x64.zip"
           gh release download "v$version" --pattern "$archive"
           python -m pip install 'cryptography>=44,<50'
+          python site/test_build.py
           python site/build.py _site --zip "$archive"
       - uses: actions/upload-pages-artifact@v4
         with:

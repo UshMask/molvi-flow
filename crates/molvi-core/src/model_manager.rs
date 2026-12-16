@@ -121,6 +121,8 @@ impl crate::settings::LocalAsrModel {
         let (model, vocab) = match self {
             Self::GigaAmV3 => return v3_paths.clone(),
             Self::GigaAmV4 => (V4_MODEL, V4_VOCAB),
+            Self::V4Fp32 => ("model.onnx", V4_VOCAB),
+            Self::V4Rnnt => ("v4_rnnt_encoder.int8.onnx", "v4_rnnt_e2e_tokenizer.model"),
             Self::MultilingualV2 => (MULTILINGUAL_MODEL, MULTILINGUAL_VOCAB),
         };
         let directory = std::env::var_os("APPDATA")
@@ -135,7 +137,19 @@ impl crate::settings::LocalAsrModel {
         // The repository revision, byte lengths and SHA-256 are fixed together.
         let (base, files): (&str, &[(&str, u64, &str)]) = match self {
             Self::GigaAmV3 => return gigaam_v3_manifest(),
-            Self::GigaAmV4 => (
+            Self::V4Rnnt => (
+"https://huggingface.co/ai-babai/gigaam-v4-onnx/resolve/b383b237364db47ff2e0682cde51be5396c97b7b/rnnt",
+&[
+("v4_rnnt_e2e_tokenizer.model",14686,"f547bcb38e071694ef1ddb25d9d40c86b4ab88cd0b16ab9fd52f27dd52c48e39"),
+(V4_PREPROCESSOR,456066,"16766f24ee0b35f680854a1798e65dfc011fe818094b3e29c9fc3a86871d3a7b"),
+("v4_rnnt_advance.onnx",12753376,"d992302d83f03367202d4200cbdf2f74e65cb36d1e553f5ce330e73f26949b45"),
+("v4_rnnt_encoder.int8.onnx",242532777,"4cc7dd3e2a5f1503239df920976d419287f67df87f1849fff0c34ce4b3d58e20")]),
+Self::V4Fp32 => (
+"https://huggingface.co/ai-babai/gigaam-v4-onnx/resolve/b383b237364db47ff2e0682cde51be5396c97b7b/ctc-e2e",
+&[(V4_VOCAB,843,"c6a37fab667d53c37e66835c90083808daa116c3993c5e93ce518b5a3896de6e"),
+(V4_PREPROCESSOR,456066,"16766f24ee0b35f680854a1798e65dfc011fe818094b3e29c9fc3a86871d3a7b"),
+("model.onnx",951667986,"54813114c35d0ad889629b972b2dfd1837b41ddaf845fb69b5e75eba9f0d90e8")]),
+Self::GigaAmV4 => (
                 "https://huggingface.co/ai-babai/gigaam-v4-onnx/resolve/b383b237364db47ff2e0682cde51be5396c97b7b/ctc-e2e",
                 &[
                     (V4_VOCAB, 843, "c6a37fab667d53c37e66835c90083808daa116c3993c5e93ce518b5a3896de6e"),
@@ -159,7 +173,11 @@ impl crate::settings::LocalAsrModel {
                 .iter()
                 .map(|&(name, size, sha256)| ModelFile {
                     name: name.into(),
-                    url: format!("{base}/{name}"),
+                    url: if self == Self::V4Rnnt && name == V4_PREPROCESSOR {
+                        format!("{}/{name}", base.replace("/rnnt", "/ctc-e2e"))
+                    } else {
+                        format!("{base}/{name}")
+                    },
                     sha256: sha256.into(),
                     size,
                 })

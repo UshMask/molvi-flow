@@ -99,8 +99,18 @@ pub fn connect(
         if let (Some(prompt), Some(settings), Some(w)) =
             (weak.upgrade(), ui.upgrade(), island.upgrade())
         {
+            let translation = prompt.get_translation();
+            let tab = if translation { 2 } else { 3 };
+            settings.invoke_navigate(tab);
+            if settings.get_active_tab() != tab {
+                return;
+            }
+            if translation {
+                settings.set_translate_options(true);
+            } else {
+                settings.set_edit_options(true);
+            }
             let _ = prompt.hide();
-            settings.set_active_tab(if prompt.get_translation() { 2 } else { 3 });
             settings.set_settings_status(prompt.get_reason());
             w.invoke_open_settings();
         }
@@ -199,6 +209,11 @@ pub(crate) fn check_prompts() {
         dialog.invoke_configure();
         assert!(ui.window().is_visible() && !dialog.window().is_visible());
         assert_eq!(ui.get_active_tab(), tab);
+        assert!(if tab == 2 {
+            ui.get_translate_options()
+        } else {
+            ui.get_edit_options()
+        });
         ui.hide().unwrap();
         action.finish(&w, &dialog, Ok(()));
         assert!(!dialog.window().is_visible());

@@ -2,6 +2,41 @@
 
 use std::collections::HashMap;
 
+// Only the repeated Piece messages of the pinned SentencePiece ModelProto are
+// needed for decoding. Skip scores, trainer configuration and normalizer data.
+pub(crate) fn sentence_pieces(mut bytes: &[u8]) -> anyhow::Result<HashMap<usize, String>> {
+    fn field<'a>(input: &mut &'a [u8]) -> anyhow::Result<&'a [u8]> {
+        let mut len = 0;
+        for shift in (0..28).step_by(7) {
+            let (&byte, rest) = input
+                .split_first()
+                .ok_or_else(|| anyhow::anyhow!("Truncated tokenizer"))?;
+            *input = rest;
+            len |= usize::from(byte & 127) << shift;
+            if byte < 128 {
+                let (data, tail) = input
+                    .split_at_checked(len)
+                    .ok_or_else(|| anyhow::anyhow!("Invalid piece length"))?;
+                *input = tail;
+                return Ok(data);
+            }
+        }
+        anyhow::bail!("Invalid tokenizer length")
+    }
+    let mut vocab = HashMap::new();
+    while let Some(mut data) = bytes.strip_prefix(&[10]) {
+        let piece = field(&mut data)?;
+        let mut inner = piece
+            .strip_prefix(&[10])
+            .ok_or_else(|| anyhow::anyhow!("Missing piece"))?;
+        let token = std::str::from_utf8(field(&mut inner)?)?;
+        vocab.insert(vocab.len(), token.to_owned());
+        bytes = data;
+    }
+    anyhow::ensure!(vocab.len() > 1, "Invalid tokenizer");
+    Ok(vocab)
+}
+
 pub const BLANK_ID: usize = 256;
 
 /// Parses a GigaAM vocabulary file (format: "token id" per line)

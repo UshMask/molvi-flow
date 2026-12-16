@@ -65,6 +65,7 @@ details[open] summary:after{content:"−"}
 details p{padding:12px 24px 6px 0}
 footer{height:110px}
 footer .brand{margin-right:auto}
+@media(min-width:821px) and (max-width:980px){nav,.external{gap:16px}}
 @media(max-width:820px){
 nav{display:none}
 .about,#start,#faq{grid-template-columns:1fr;gap:30px;padding:48px 0}
@@ -123,3 +124,24 @@ h3{font-weight:600;letter-spacing:-.02em;font-size:20px;margin:0 0 12px}
 .example p.detail{padding-top:14px;border-top:1px solid #31444a;margin-bottom:0}
 @media(max-width:820px){.split{grid-template-columns:1fr;gap:28px;padding:48px 0}.chart,.example{padding:21px}}
 @media(max-width:580px){.compare{font-size:13px;margin-top:10px}.modes{gap:1px}.modes button{padding:0 8px}.scene{height:214px}.stat{font-size:14px}.hero h1{font-size:clamp(33px,10.3vw,54px)}}
+
+.phone-link{margin:12px auto 0;color:var(--steel);font-size:14px}
+.phone-link a{padding:4px 8px}
+.phone-download{display:inline-flex;margin-top:24px;padding:12px 18px;font-weight:600;background:#173c36;color:var(--mint);border-radius:11px}
+.phone-download:hover{background:#215147}
+.tour{padding:66px 0;border-top:1px solid var(--line)}
+.tour h2{margin-bottom:32px}
+.tour-layout{display:grid;grid-template-columns:30% minmax(0,1fr);gap:5%;align-items:center}
+.tour-controls{display:grid;gap:4px}
+.tour-controls button{display:block;text-align:left;padding:13px 15px;border-radius:12px;line-height:1.28;font-size:19px;font-weight:600}
+.tour-controls button[aria-pressed=true]{color:var(--mint);background:#16322e}
+.tour-controls span{display:block;color:#aabdc8;font-size:15px;line-height:1.4;font-weight:400;margin-top:6px}
+.tour figure{min-width:0}
+.tour figure a{display:block;cursor:zoom-in}
+@media(max-width:820px){
+  .tour{padding:42px 0}
+  .tour-layout{grid-template-columns:minmax(0,1fr);gap:20px}
+  .tour-controls{display:flex;flex-wrap:wrap;gap:4px}
+  .tour-controls button{font-size:15px;padding:10px}
+  .tour-controls span{display:none}
+}

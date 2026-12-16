@@ -4,11 +4,13 @@
 
 ## Установка с диска
 
-В мастере на шаге «Модель» нажмите **«Установить с диска…»**. В разделе «Настройки → Распознавание» выберите нужную версию и нажмите **«Выбрать файл ONNX…»**. Укажите один из файлов этой модели. Программа ищет остальные файлы в той же папке. Для каждой версии нужен полный комплект из указанной ниже ревизии.
+В быстром мастере на шаге «Подготовка» нажмите **«Установить с диска…»**. В разделе «Настройки → Распознавание» выберите нужную версию и нажмите **«Выбрать файл ONNX…»**. Укажите один из файлов этой модели. Программа ищет остальные файлы в той же папке. Для каждой версии нужен полный комплект из указанной ниже ревизии.
 
 | Выбор в Molvi Flow | Файлы в одной папке |
 | --- | --- |
-| GigaAM v4 CTC | `model.int8.onnx`, `preprocessor.onnx`, `tokens.txt` |
+| GigaAM v4 RNN-T INT8 | «v4_rnnt_encoder.int8.onnx», «v4_rnnt_advance.onnx», «v4_rnnt_e2e_tokenizer.model» из [rnnt](https://huggingface.co/ai-babai/gigaam-v4-onnx/tree/b383b237364db47ff2e0682cde51be5396c97b7b/rnnt) и «preprocessor.onnx» из [ctc-e2e](https://huggingface.co/ai-babai/gigaam-v4-onnx/tree/b383b237364db47ff2e0682cde51be5396c97b7b/ctc-e2e) в одной папке |
+| GigaAM v4 CTC FP32 | «model.onnx», «preprocessor.onnx», «tokens.txt» из той же папки ctc-e2e |
+| GigaAM v4 CTC INT8 | `model.int8.onnx`, `preprocessor.onnx`, `tokens.txt` |
 | GigaAM v3 CTC | `v3_e2e_ctc.int8.onnx`, `v3_e2e_ctc_vocab.txt` |
 | GigaAM Multilingual v2 | `multilingual_v2_rnnt_encoder.int8.onnx`, `multilingual_v2_rnnt_advance.onnx`, `multilingual_v2_rnnt_e2e_vocab.txt` |
 

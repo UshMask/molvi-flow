@@ -51,9 +51,27 @@ impl LocalEngine {
     }
     pub fn transcribe_samples_with_language(
         &self,
+        samples: &[f32],
+        device: crate::LocalDevice,
+        language: &str,
+    ) -> Result<String> {
+        self.transcribe_final(samples, device, language, None)
+    }
+    pub fn transcribe_options(
+        &self,
         _: &[f32],
         _: crate::LocalDevice,
         _: &str,
+        _: crate::FinalOptions<'_>,
+    ) -> Result<String> {
+        Err(anyhow!(DISABLED))
+    }
+    pub fn transcribe_final(
+        &self,
+        _: &[f32],
+        _: crate::LocalDevice,
+        _: &str,
+        _: Option<&str>,
     ) -> Result<String> {
         Err(anyhow!(DISABLED))
     }

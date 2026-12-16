@@ -30,10 +30,14 @@ class MolviApplication : Application(), ViewModelStoreOwner {
 
 data class UiState(
     val notes: List<Note> = emptyList(),
+    val corrections: Map<String, String> = emptyMap(),
     val settings: AppSettings = AppSettings(),
     val recording: Boolean = false,
+    val inputLevel: Float = 0f,
     val modelInstalled: Boolean = false,
     val modelProgress: Int? = null,
+    val modelError: String? = null,
+    val recordingRoute: RecordingRoute? = null,
     val message: String = "",
     val exchanging: Boolean = false,
     val liveMic: Boolean = false,
@@ -44,6 +48,7 @@ data class UiState(
 
 class MolviViewModel(application: Application) : AndroidViewModel(application) {
     private val store = NoteStore(application)
+    private val corrections = LocalCorrections(application)
     private val settingsStore = SettingsStore(application)
     private val keys = SecureKeys(application)
     private val models = GigaModels(application)
@@ -77,17 +82,18 @@ class MolviViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             work.getWorkInfosForUniqueWorkFlow(ModelInstallWorker.NAME).collect { infos ->
-                val latest = infos.maxByOrNull { it.runAttemptCount }
+                // An older failed job must not hide an active retry.
+                val latest = infos.firstOrNull { !it.state.isFinished } ?: infos.singleOrNull()
                 mutable.update { old -> old.copy(
                     modelInstalled = models.present(),
                     modelProgress = latest?.takeIf { !it.state.isFinished }?.progress?.getInt("percent", 0),
-                    message = latest?.takeIf { it.state == WorkInfo.State.FAILED }?.outputData?.getString("error") ?: old.message,
+                    modelError = latest?.takeIf { it.state == WorkInfo.State.FAILED }?.outputData?.getString("error"),
                 ) }
             }
         }
     }
 
-    private fun refresh() { mutable.update { it.copy(notes = store.list(), modelInstalled = models.present()) } }
+    private fun refresh() { mutable.update { it.copy(notes = store.list(), corrections = corrections.rules(), modelInstalled = models.present()) } }
     fun message(text: String) { mutable.update { it.copy(message = text) } }
     private fun task(block: suspend () -> Unit) = viewModelScope.launch(Dispatchers.IO) {
         try { block(); refresh() }
@@ -95,11 +101,19 @@ class MolviViewModel(application: Application) : AndroidViewModel(application) {
         catch (error: Exception) { message(safeError(error)) }
     }
 
-    fun saveSettings(settings: AppSettings, sttKey: String, llmKey: String, clearStt: Boolean, clearLlm: Boolean) = task {
-        if (sttKey.isNotBlank() || clearStt) keys.put(settings.stt, "stt", sttKey)
-        if (llmKey.isNotBlank() || clearLlm) keys.put(settings.llm, "llm", llmKey)
+    internal fun saveService(area: SettingArea, mode: SttMode, endpoint: Endpoint,
+                             key: String, clear: Boolean, saved: () -> Unit) = task {
+        val settings = state.value.settings.withService(area, mode, endpoint)
+        if (settings.mode == SttMode.ONLINE) settings.stt.url("audio/transcriptions")
+        val recognition = area == SettingArea.Recognition
+        if (!recognition && !clear) settings.llm.url("chat/completions")
+        if ((!recognition || mode == SttMode.ONLINE) && (key.isNotBlank() || clear)) {
+            keys.put(if (recognition) settings.stt else settings.llm,
+                if (recognition) "stt" else "llm", if (clear) "" else key)
+        }
         settingsStore.save(settings)
-        mutable.update { it.copy(settings = settingsStore.load(), message = "Настройки сохранены. Ключи привязаны к адресам сервисов") }
+        mutable.update { it.copy(settings = settingsStore.load(), message = "Настройки сохранены") }
+        withContext(Dispatchers.Main) { saved() }
     }
 
     fun selectMode(mode: SttMode) = task {
@@ -114,7 +128,7 @@ class MolviViewModel(application: Application) : AndroidViewModel(application) {
         if (forPc && (watch || polish)) return
         val snapshot = state.value.settings
         if (!forPc && snapshot.mode == SttMode.LOCAL_GIGAAM && !models.present()) {
-            message("Сначала скачайте GigaAM в настройках. Локальный режим не отправляет запись в облако")
+            message("Сначала скачайте GigaAM для работы без сети")
             return
         }
         try {
@@ -123,12 +137,15 @@ class MolviViewModel(application: Application) : AndroidViewModel(application) {
         } catch (error: Exception) { message(safeError(error)); return }
         val recording = Recording()
         recorder = recording
-        mutable.update { it.copy(recording = true, message = "") }
+        mutable.update { it.copy(recording = true, message = "",
+            recordingRoute = recordingRoute(snapshot.mode, polish, forPc)) }
         viewModelScope.launch(Dispatchers.IO) {
             var id: String? = null
             try {
                 id = store.create(snapshot, polish, forPc = forPc)
-                recording.capture(getApplication(), store.audio(id), if (watch) 60 else Wave.MAX_SECONDS)
+                recording.capture(getApplication(), store.audio(id), if (watch) 60 else Wave.MAX_SECONDS) { level ->
+                    if (!watch) mutable.update { it.copy(inputLevel = level) }
+                }
                 if (forPc) {
                     check(store.audio(id).length() >= MIN_PC_WAV) { "Для ПК нужна запись длиной не менее 0,25 секунды" }
                     store.update(id, "PC_AUDIO")
@@ -146,7 +163,7 @@ class MolviViewModel(application: Application) : AndroidViewModel(application) {
                 message(safeError(error))
             } finally {
                 recorder = null
-                mutable.update { it.copy(recording = false) }
+                mutable.update { it.copy(recording = false, recordingRoute = null, inputLevel = 0f) }
                 refresh()
             }
         }
@@ -180,10 +197,20 @@ class MolviViewModel(application: Application) : AndroidViewModel(application) {
         check(note.status !in setOf("PC_RECORDING", "RECORDING", "RECOGNIZING", "IMPROVING", "PENDING")) { "Дождитесь завершения обработки" }
         store.delete(id)
     }
-    fun saveEdited(id: String, text: String, onSaved: () -> Unit) = task {
+    internal fun rememberCorrection(id: String, expected: String, rule: Correction) = task {
+        if (store.get(id).text == expected) {
+            corrections.add(rule)
+            message("Замена сохранена на устройстве")
+        } else message("Заметка изменилась. Замена не добавлена")
+    }
+    fun forgetCorrection(source: String) = task { corrections.remove(source) }
+
+    fun saveEdited(id: String, previous: String, text: String, onSaved: () -> Unit) = task {
         require(text.isNotBlank() && text.length <= 30000)
-        check(store.get(id).status in setOf("READY", "TRANSCRIBED", "ERROR"))
-        store.update(id, "READY", text = text)
+        if (!store.saveEdit(id, previous, text)) {
+            message("Заметка изменилась. Скопируйте правку и откройте заметку заново")
+            return@task
+        }
         refresh()
         withContext(Dispatchers.Main) { onSaved() }
     }

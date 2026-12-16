@@ -102,7 +102,7 @@ impl WakeWordService {
     pub fn status(&self) -> String {
         self.status.lock().unwrap().clone()
     }
-    pub fn start(&self, config: WakeWordConfig) -> Result<()> {
+    pub fn start(&self, config: WakeWordConfig, pre: bool) -> Result<()> {
         self.stop();
         let cancelled = Arc::new(AtomicBool::new(false));
         *self.active.lock().unwrap() = Some(cancelled.clone());
@@ -129,7 +129,7 @@ impl WakeWordService {
                     if cancelled.load(Ordering::Acquire) {
                         return Ok(());
                     }
-                    let (subscription, ready) = capture.subscribe()?;
+                    let (subscription, ready) = capture.subscribe_with_context(pre)?;
                     ready.wait_blocking()?;
                     {
                         let mut status = status.lock().unwrap();

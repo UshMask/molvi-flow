@@ -13,6 +13,7 @@ use tokio::sync::oneshot;
 type Reply<T> = oneshot::Sender<Result<T, String>>;
 enum Command {
     Start {
+        pre: bool,
         id: u64,
         cancelled: Arc<AtomicBool>,
         finished: Arc<AtomicBool>,
@@ -24,6 +25,7 @@ enum Command {
     },
     Cancel(u64),
     Subscribe {
+        pre: bool,
         id: u64,
         frames: mpsc::SyncSender<Vec<f32>>,
         failed: Arc<AtomicBool>,
@@ -36,11 +38,15 @@ enum Command {
 
 trait Device: Send + 'static {
     fn start(&mut self) -> Result<()>;
+    fn start_with_context(&mut self, _pre: bool) -> Result<()> {
+        self.start()
+    }
     fn stop(&mut self) -> Result<Vec<f32>>;
     fn close(&mut self) {}
     fn subscribe(
         &mut self,
         _id: u64,
+        _pre: bool,
         _frames: mpsc::SyncSender<Vec<f32>>,
         _failed: Arc<AtomicBool>,
     ) -> Result<()> {
@@ -56,8 +62,11 @@ trait Device: Send + 'static {
 }
 impl Device for AudioRecorder {
     fn start(&mut self) -> Result<()> {
+        self.start_with_context(false)
+    }
+    fn start_with_context(&mut self, pre: bool) -> Result<()> {
         self.start_shared()?;
-        self.shared_request(AudioCommand::Begin)
+        self.shared_request(|tx| AudioCommand::Begin(pre, tx))
     }
     fn stop(&mut self) -> Result<Vec<f32>> {
         self.shared_request(AudioCommand::End)
@@ -68,11 +77,12 @@ impl Device for AudioRecorder {
     fn subscribe(
         &mut self,
         id: u64,
+        pre: bool,
         frames: mpsc::SyncSender<Vec<f32>>,
         failed: Arc<AtomicBool>,
     ) -> Result<()> {
         self.start_shared()?;
-        self.shared_request(|reply| AudioCommand::Subscribe(id, frames, failed, reply))
+        self.shared_request(|reply| AudioCommand::Subscribe(id, pre, frames, failed, reply))
     }
     fn unsubscribe(&mut self, id: u64) {
         let _ = self.shared_command(AudioCommand::Unsubscribe(id));
@@ -187,12 +197,13 @@ impl CaptureService {
                     match command {
                         Command::Subscribe {
                             id,
+                            pre,
                             frames,
                             failed,
                             reply,
                         } => {
                             let result = device
-                                .subscribe(id, frames, failed)
+                                .subscribe(id, pre, frames, failed)
                                 .map_err(|e| e.to_string());
                             if result.is_ok() {
                                 subscribers.insert(id);
@@ -217,6 +228,7 @@ impl CaptureService {
                             let _ = reply.send(result);
                         }
                         Command::Start {
+                            pre,
                             id,
                             cancelled,
                             finished,
@@ -237,7 +249,7 @@ impl CaptureService {
                                 let _ = reply.send(Err("Микрофон занят другой записью".into()));
                                 continue;
                             }
-                            match device.start() {
+                            match device.start_with_context(pre) {
                                 Ok(()) if !cancelled.load(Ordering::Acquire) => {
                                     active = Some((id, cancelled, finished));
                                     let _ = reply.send(Ok(()));
@@ -294,6 +306,12 @@ impl CaptureService {
 
     /// Bounded, independent consumer. Dropping it never stops a foreground recording.
     pub fn subscribe(&self) -> Result<(AudioSubscription, CaptureReply<()>)> {
+        self.subscribe_with_context(false)
+    }
+    pub fn subscribe_with_context(
+        &self,
+        pre: bool,
+    ) -> Result<(AudioSubscription, CaptureReply<()>)> {
         let mut reservation = self.reservation.lock().unwrap_or_else(|e| e.into_inner());
         reservation.next_id = reservation
             .next_id
@@ -305,6 +323,7 @@ impl CaptureService {
         let (reply, ready) = oneshot::channel();
         self.commands
             .send(Command::Subscribe {
+                pre,
                 id,
                 frames,
                 failed: failed.clone(),
@@ -338,6 +357,9 @@ impl CaptureService {
 
     /// Reservation and command enqueue happen synchronously, before a later stop/cancel.
     pub fn begin(&self) -> Result<(CaptureHandle, CaptureReply<()>)> {
+        self.begin_with_context(false)
+    }
+    pub fn begin_with_context(&self, pre: bool) -> Result<(CaptureHandle, CaptureReply<()>)> {
         let mut reservation = self.reservation.lock().unwrap_or_else(|e| e.into_inner());
         if reservation.current.upgrade().is_some_and(|lease| {
             !lease.cancelled.load(Ordering::Acquire) && !lease.finished.load(Ordering::Acquire)
@@ -360,6 +382,7 @@ impl CaptureService {
         let (reply, result) = oneshot::channel();
         self.commands
             .send(Command::Start {
+                pre,
                 id: lease.id,
                 cancelled: lease.cancelled.clone(),
                 finished: lease.finished.clone(),
@@ -425,6 +448,7 @@ mod tests {
         fn subscribe(
             &mut self,
             _: u64,
+            _: bool,
             _: mpsc::SyncSender<Vec<f32>>,
             _: Arc<AtomicBool>,
         ) -> Result<()> {

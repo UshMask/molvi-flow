@@ -24,7 +24,7 @@ fn filter(ui: &HistoryWindow) -> HistoryFilter {
     }
 }
 
-fn record(e: HistoryEntry) -> HistoryRecord {
+pub(crate) fn record(e: HistoryEntry) -> HistoryRecord {
     HistoryRecord {
         id: e.id.to_string().into(),
         timestamp: e.timestamp.into(),
@@ -46,11 +46,12 @@ pub fn refresh(ui: &HistoryWindow, store: &HistoryStore) {
 }
 
 fn load(ui: &HistoryWindow, store: &HistoryStore, message: &str) {
+    trial_status(ui, store);
     let count = ui.get_limit().max(PAGE_SIZE) as usize;
     let selected_id = ui.get_selected_record().id;
     let mut records = Vec::new();
     let mut status = message.to_owned();
-    match store.history_page(&filter(ui), None, count + 1) {
+    match store.local_history_page(&filter(ui), None, count + 1, false) {
         Ok(entries) => records.extend(entries.into_iter().map(record)),
         Err(error) => status = format!("Не удалось обновить историю. {error}"),
     }
@@ -68,7 +69,7 @@ fn load(ui: &HistoryWindow, store: &HistoryStore, message: &str) {
 // Stream the entire matching result in bounded batches. Never replace existing
 // files, including repeated exports in the same second.
 fn export(store: &HistoryStore, filter: &HistoryFilter, dir: &Path) -> Result<(PathBuf, usize)> {
-    let mut page = store.history_page(filter, None, 100)?;
+    let mut page = store.local_history_page(filter, None, 100, true)?;
     ensure!(!page.is_empty(), "Нет записей для экспорта");
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
@@ -96,7 +97,7 @@ fn export(store: &HistoryStore, filter: &HistoryFilter, dir: &Path) -> Result<(P
         if page.len() < 100 {
             break;
         }
-        page = store.history_page(filter, page.last().map(|e| e.id), 100)?;
+        page = store.local_history_page(filter, page.last().map(|e| e.id), 100, true)?;
     }
     writer.flush()?;
     Ok((path, count))
@@ -104,7 +105,7 @@ fn export(store: &HistoryStore, filter: &HistoryFilter, dir: &Path) -> Result<(P
 
 /// Suggest one small, unambiguous change only. No global keyboard hooks,
 /// clipboard monitoring or automatic harvesting of full sentences.
-fn correction(before: &str, after: &str) -> Option<(String, String)> {
+pub(crate) fn correction(before: &str, after: &str) -> Option<(String, String)> {
     if before.contains(['@', '/', '\\', '`']) || after.contains(['@', '/', '\\', '`']) {
         return None;
     }
@@ -157,7 +158,7 @@ fn private_record(store: &HistoryStore, settings: &Settings, row: &HistoryRecord
     Ok(matched.peek().is_none() || matched.any(|s| s.local_only))
 }
 
-fn may_suggest(
+pub(crate) fn may_suggest(
     store: &HistoryStore,
     settings: &Settings,
     row: &HistoryRecord,
@@ -172,7 +173,63 @@ fn may_suggest(
     !settings.pass_vocab_to_llm || !private_record(store, settings, row).unwrap_or(true)
 }
 
-fn remember(
+pub(crate) struct Suggestion {
+    pub from: String,
+    pub to: String,
+    pub count: usize,
+}
+
+/// Both editors use the same privacy gate, comparison and optimistic write.
+pub(crate) fn save_correction(
+    store: &HistoryStore,
+    settings: &Settings,
+    row: &HistoryRecord,
+    text: &str,
+    automatic: bool,
+) -> Result<Option<Suggestion>> {
+    let pair = may_suggest(store, settings, row, automatic)
+        .then(|| correction(&row.final_text, text))
+        .flatten();
+    let count = store.update_history_correction(
+        row.id.parse()?,
+        &row.final_text,
+        text,
+        pair.as_ref().map(|(from, to)| (from.as_str(), to.as_str())),
+    )?;
+    Ok(pair.map(|(from, to)| Suggestion { from, to, count }))
+}
+
+pub(crate) fn accept_correction(
+    store: &HistoryStore,
+    settings: &Settings,
+    id: i64,
+    expected: &str,
+    from: String,
+    to: String,
+    app: String,
+) -> Result<&'static str> {
+    let row = record(
+        store
+            .history_entry(id)?
+            .ok_or_else(|| anyhow::anyhow!("Запись удалена"))?,
+    );
+    ensure!(
+        row.final_text == expected && (app.is_empty() || row.target_app == app.as_str()),
+        "Запись изменилась. Откройте её заново."
+    );
+    ensure!(
+        may_suggest(store, settings, &row, false),
+        "Настройки приватности изменились. Замена не добавлена."
+    );
+    remember(store, from, to, app)?;
+    Ok(if settings.fix_terms_by_rules {
+        "Замена сохранена в словаре"
+    } else {
+        "Замена сохранена. Для применения включите автозамену по словарю."
+    })
+}
+
+pub(crate) fn remember(
     store: &HistoryStore,
     source: String,
     replacement: String,
@@ -257,6 +314,7 @@ fn process(ui: &HistoryWindow, store: Arc<HistoryStore>, settings: Settings, tra
 }
 
 pub fn connect(ui: &HistoryWindow, store: Arc<HistoryStore>, settings: Arc<Mutex<Settings>>) {
+    connect_trials(ui, store.clone(), settings.clone());
     ui.on_search_changed({
         let weak = ui.as_weak();
         let store = store.clone();
@@ -309,8 +367,7 @@ pub fn connect(ui: &HistoryWindow, store: Arc<HistoryStore>, settings: Arc<Mutex
                     .and_then(|id| store.delete_entry(id))
                 {
                     Ok(_) => {
-                        crate::recovery::forget_if_matches(&row.final_text);
-                        crate::recovery::forget_if_matches(&row.raw_text);
+                        crate::recovery::history_deleted(&row);
                         load(&ui, &store, "Запись удалена");
                     }
                     Err(error) => {
@@ -348,27 +405,13 @@ pub fn connect(ui: &HistoryWindow, store: Arc<HistoryStore>, settings: Arc<Mutex
             if let Some(ui) = weak.upgrade() {
                 let row = ui.get_selected_record();
                 let text = ui.get_draft();
-                let suggest = may_suggest(
-                    &store,
-                    &settings.lock().unwrap_or_else(|e| e.into_inner()),
-                    &row,
-                    ui.get_automatic(),
-                );
-                let pair = suggest
-                    .then(|| correction(&row.final_text, &text))
-                    .flatten();
-                match row.id.parse().map_err(anyhow::Error::from).and_then(|id| {
-                    store.update_history_correction(
-                        id,
-                        &row.final_text,
-                        &text,
-                        pair.as_ref().map(|(from, to)| (from.as_str(), to.as_str())),
-                    )
-                }) {
-                    Ok(count) => {
+                let prefs = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                match save_correction(&store, &prefs, &row, &text, ui.get_automatic()) {
+                    Ok(suggestion) => {
+                        crate::recovery::history_changed(&row, &text);
                         load(&ui, &store, "Итоговый текст сохранён");
                         if ui.get_selected_record().id == row.id {
-                            if let Some((from, to)) = pair {
+                            if let Some(Suggestion { from, to, count }) = suggestion {
                                 ui.set_learn_count(count.min(i32::MAX as usize) as i32);
                                 ui.set_learn_from(from.into());
                                 ui.set_learn_to(to.into());
@@ -389,25 +432,20 @@ pub fn connect(ui: &HistoryWindow, store: Arc<HistoryStore>, settings: Arc<Mutex
         let settings = settings.clone();
         move |app| {
             if let Some(ui) = weak.upgrade() {
-                if !may_suggest(&store,&settings.lock().unwrap_or_else(|e| e.into_inner()), &ui.get_selected_record(), false) {
-                    ui.set_learn_from("".into());
-                    ui.set_status_message("Настройки приватности изменились. Замена не добавлена.".into());
-                    return;
-                }
-                match remember(
+                let row = ui.get_selected_record();
+                let prefs = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                match accept_correction(
                     &store,
+                    &prefs,
+                    row.id.parse().unwrap_or_default(),
+                    &row.final_text,
                     ui.get_learn_from().to_string(),
                     ui.get_learn_to().to_string(),
                     app.to_string(),
                 ) {
-                    Ok(_) => {
+                    Ok(message) => {
                         ui.set_learn_from("".into());
-                        let prefs = settings.lock().unwrap_or_else(|e| e.into_inner());
-                        ui.set_status_message(if !prefs.fix_terms_by_rules {
-                            "Замена сохранена. Для применения включите автозамену по словарю в настройках."
-                        } else {
-                            "Замена сохранена. Изменить или удалить её можно в словаре."
-                        }.into());
+                        ui.set_status_message(message.into());
                     }
                     Err(error) => ui.set_status_message(error.to_string().into()),
                 }
@@ -476,6 +514,190 @@ pub fn connect(ui: &HistoryWindow, store: Arc<HistoryStore>, settings: Arc<Mutex
     });
 }
 
+fn trial_status(ui: &HistoryWindow, store: &HistoryStore) {
+    let (n, marked) = store.trial_counts();
+    ui.set_collecting(store.trial_generation().is_some());
+    ui.set_trial_summary(format!("В памяти {n}/50 · отмечено {marked}.").into());
+}
+fn connect_trials(ui: &HistoryWindow, store: Arc<HistoryStore>, prefs: Arc<Mutex<Settings>>) {
+    ui.on_start_trial({
+        let weak = ui.as_weak();
+        let store = store.clone();
+        let prefs = prefs.clone();
+        move |start| {
+            let Some(ui) = weak.upgrade() else { return };
+            let settings = prefs.lock().unwrap();
+            if start && !(settings.history_enabled && settings.use_local_engine) {
+                ui.set_trial_result(
+                    "Включите историю и локальное распознавание в настройках.".into(),
+                );
+                return;
+            }
+            store.trial_start(start);
+            ui.set_trial_result("".into());
+            trial_status(&ui, &store);
+        }
+    });
+    ui.on_mark_trial({
+        let weak = ui.as_weak();
+        let store = store.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mark = ui
+                .get_selected_record()
+                .id
+                .parse()
+                .ok()
+                .and_then(|id| store.trial_mark(id));
+            ui.set_trial_result(
+                match mark {
+                    Some(true) => "Запись отмечена.",
+                    Some(false) => "Отметка снята.",
+                    None => {
+                        "Нет аудио. Выберите новую локальную диктовку длительностью до 30 секунд."
+                    }
+                }
+                .into(),
+            );
+            trial_status(&ui, &store);
+        }
+    });
+    ui.on_evaluate_trial({
+        let weak = ui.as_weak();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(g) = store.trial_generation() else {
+                return;
+            };
+            let prefs = prefs.lock().unwrap().clone();
+            let weak = ui.as_weak();
+            let store = store.clone();
+            ui.set_evaluating(true);
+            ui.set_trial_result("".into());
+            tokio::task::spawn_blocking(move || {
+                let result = compare_trials(&store, &prefs, g).unwrap_or_else(|e| e.to_string());
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_evaluating(false);
+                        if store.trial_generation() == Some(g) {
+                            ui.set_trial_result(result.into());
+                        }
+                    }
+                });
+            });
+        }
+    });
+}
+
+pub(crate) fn compare_trials(store: &HistoryStore, prefs: &Settings, g: u64) -> Result<String> {
+    use molvi_core::{
+        accuracy::Metrics, LocalAsrModel::*, LocalDevice, LocalEngine, TextRuleOptions, TextRules,
+    };
+    anyhow::ensure!(prefs.history_enabled, "История выключена.");
+    let samples = store.trial_samples()?;
+    anyhow::ensure!(
+        !samples.is_empty(),
+        "Отметьте хотя бы одну проверенную запись."
+    );
+    let mut data = Vec::new();
+    for sample in samples {
+        anyhow::ensure!(
+            !molvi_core::context::excluded(prefs, &sample.app),
+            "В списке есть исключённое приложение. Снимите отметку."
+        );
+        anyhow::ensure!(
+            sample.reference.chars().any(char::is_alphanumeric)
+                && sample.reference.chars().count() <= 2000,
+            "Проверьте итоговый текст отмеченных записей."
+        );
+        let terms = if prefs.fix_terms_by_rules {
+            format!(
+                "{}\n{}",
+                store.dictionary_vocabulary(&sample.app, "ru")?,
+                prefs.vocabulary_text
+            )
+        } else {
+            String::new()
+        };
+        data.push((sample, terms));
+    }
+    let engine = LocalEngine::new()?;
+    let mut results = Vec::new();
+    let mut modes = Vec::new();
+    for (model, label) in [(GigaAmV4, "INT8"), (V4Fp32, "FP32"), (V4Rnnt, "RNN-T")] {
+        modes.push((model, false, false, false, label));
+        if model != V4Rnnt {
+            modes.push((
+                model,
+                true,
+                false,
+                false,
+                if model == GigaAmV4 {
+                    "INT8 + поиск"
+                } else {
+                    "FP32 + поиск"
+                },
+            ));
+            if prefs.kenlm_enabled && prefs.ctc_beam {
+                let name = if model == GigaAmV4 {
+                    "INT8 + KenLM"
+                } else {
+                    "FP32 + KenLM"
+                };
+                modes.push((model, true, true, false, name));
+                if prefs.rnnoise_enabled {
+                    modes.push((model, true, true, true, name));
+                }
+            }
+        }
+        if prefs.rnnoise_enabled {
+            modes.push((model, false, false, true, label));
+        }
+    }
+    for (model, beam, lm, denoise, label) in modes {
+        let model = engine.for_model(model);
+        if !model.is_installed() {
+            continue;
+        }
+        let mut metrics = Metrics::default();
+        for (sample, terms) in &data {
+            anyhow::ensure!(store.trial_generation() == Some(g), "Сбор остановлен.");
+            let text = model.transcribe_options(
+                &sample.audio,
+                LocalDevice::Cpu,
+                "auto",
+                molvi_core::FinalOptions {
+                    terms: beam.then_some(terms.as_str()),
+                    kenlm: lm.then_some(prefs.kenlm_path.as_str()),
+                    denoise,
+                },
+            )?;
+            let fixed = TextRules::apply_full(
+                &text,
+                TextRuleOptions {
+                    clean_fillers: false,
+                    balance_quotes: false,
+                    fix_terms: prefs.fix_terms_by_rules,
+                },
+                terms,
+            );
+            metrics.add(&sample.reference, &fixed);
+        }
+        let value = metrics.result();
+        results.push(format!(
+            "{label}{} {}/{}",
+            if denoise { " + RNNoise" } else { "" },
+            value["word_errors"],
+            value["word_count"]
+        ));
+    }
+    anyhow::ensure!(!results.is_empty(), "Сначала установите GigaAM v4.");
+    Ok(format!(
+        "Ошибки / слова на {} записях · {}",
+        data.len(),
+        results.join(" · ")
+    ))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -521,6 +743,38 @@ mod tests {
         assert_eq!(correction("раз два три", "вся фраза поменялась"), None);
         assert_eq!(correction("a@test.com", "b@test.com"), None);
         assert_eq!(correction("123", "456"), None);
+    }
+
+    #[test]
+    fn repeated_correction_rechecks_privacy_and_stale_rows() -> Result<()> {
+        let store = HistoryStore::open_in_memory()?;
+        let mut prefs = Settings::default();
+        let mut last = 0;
+        for count in 1..=2 {
+            last = store.insert_entry("Малвифлоу", "Малвифлоу", "RU", "editor.exe", 1.)?;
+            let row = record(store.history_entry(last)?.unwrap());
+            let pair = save_correction(&store, &prefs, &row, "Molvi Flow", false)?.unwrap();
+            assert_eq!(pair.count, count);
+            assert!(save_correction(&store, &prefs, &row, "Другая запись", false).is_err());
+        }
+        let accept = |p: &Settings| {
+            accept_correction(
+                &store,
+                p,
+                last,
+                "Molvi Flow",
+                "Малвифлоу".into(),
+                "Molvi Flow".into(),
+                "".into(),
+            )
+        };
+        prefs.context_excluded = "editor.exe".into();
+        assert!(accept(&prefs).is_err());
+        prefs.context_excluded.clear();
+        store.delete_entry(last)?;
+        assert!(accept(&prefs).is_err());
+        assert!(store.dictionary_entries()?.is_empty());
+        Ok(())
     }
 
     #[test]

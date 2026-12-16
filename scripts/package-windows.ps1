@@ -3,6 +3,9 @@
 #Requires -Version 7.4
 param([string]$LlamaArchive, [string]$SigningThumbprint)
 $ErrorActionPreference = 'Stop'
+if ($SigningThumbprint) {
+    & "$PSScriptRoot/authenticode.ps1" -Check -Thumbprint $SigningThumbprint | Out-Null
+}
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $root
 try {
@@ -42,6 +45,10 @@ try {
         'docs/quickstart.md', 'docs/troubleshooting.md', 'docs/WAKE-WORD-MODELS.md',
         'docs/architecture/SIGNED-UPDATES.md', 'android/PC_EXCHANGE.md',
         'docs/media/quick-mic.png', 'docs/media/quick-success.png', 'docs/media/examples.png', 'docs/media/speech-sample.png',
+        'docs/media/correction.png', 'docs/media/words.png',
+        'licenses/Tabler-Icons-MIT.txt', 'licenses/nnnoiseless/COPYING',
+        'licenses/kenlm-rs/LICENSE', 'licenses/kenlm-rs/COPYING',
+        'licenses/kenlm-rs/COPYING.3', 'licenses/kenlm-rs/COPYING.LESSER.3',
         'licenses/FluentSystemIcons/LICENSE',
         'licenses/GigaAM-v3/GigaAM-LICENSE.txt',
         'licenses/GigaAM-v3/MODEL.txt',

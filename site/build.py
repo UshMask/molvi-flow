@@ -45,7 +45,7 @@ def build(dest, archive, preview):
 
     assets = dest / 'media'
     assets.mkdir(parents=True, exist_ok=True)
-    for name in ['quick-mic','examples','quick-success','island','cover']:
+    for name in ['quick-mic','examples','quick-success','island','cover','home','words','history','tools','preferences']:
         if preview and name == 'cover' and not (ROOT / 'docs/media/cover.png').exists():
             continue
         shutil.copyfile(ROOT / f'docs/media/{name}.png', assets / f'{name}.png')

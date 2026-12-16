@@ -18,7 +18,7 @@ class Recording {
     fun stop() { stopping.set(true) }
 
     @Suppress("MissingPermission")
-    suspend fun capture(context: Context, file: File, maxSeconds: Int): Int = withContext(Dispatchers.IO) {
+    suspend fun capture(context: Context, file: File, maxSeconds: Int, onLevel: (Float) -> Unit = {}): Int = withContext(Dispatchers.IO) {
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) { "Разрешите доступ к микрофону" }
         require(maxSeconds in 1..Wave.MAX_SECONDS)
         val minimum = AudioRecord.getMinBufferSize(Wave.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -37,6 +37,7 @@ class Recording {
                     val wanted = minOf(buffer.size, (maxSeconds * Wave.SAMPLE_RATE - samples) * 2)
                     val count = record.read(buffer, 0, wanted, AudioRecord.READ_BLOCKING)
                     check(count > 0 && count % 2 == 0) { "Микрофон прервал запись ($count). Часть записи сохранена" }
+                    onLevel(pcmLevel(buffer, count))
                     output.seek(44L + samples * 2); output.write(buffer, 0, count)
                     samples += count / 2
                     output.seek(0); output.write(Wave.header(samples))
@@ -51,4 +52,14 @@ class Recording {
             record.release()
         }
     }
+}
+
+// Signed PCM16 little endian. Do not include stale bytes from a short final read.
+internal fun pcmLevel(bytes: ByteArray, count: Int): Float {
+    var peak = 0
+    for (i in 0 until count step 2) {
+        val sample = (bytes[i].toInt() and 255) or (bytes[i + 1].toInt() shl 8)
+        peak = maxOf(peak, kotlin.math.abs(sample))
+    }
+    return kotlin.math.sqrt(peak / 32768f)
 }

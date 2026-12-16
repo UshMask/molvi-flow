@@ -1,10 +1,10 @@
-# Dependency license inventory — 2026-12-13
+# Dependency license inventory — 2026-12-16
 
 This inventory records upstream declarations. A release still needs a review of its actual binaries, notices, native libraries and [model files](../MODELS.md). See also [third-party notices](../../THIRD_PARTY_NOTICES.md).
 
 ## Rust workspace
 
-[Cargo.lock](../../Cargo.lock) contains 701 packages across all targets, including three workspace crates. All 698 registry archives were checked against their lockfile SHA-256 values and the license fields of their packaged Cargo.toml files. Workspace declarations come from [Cargo.toml](../../Cargo.toml). The table includes build and test dependencies. Use `cargo metadata --locked --format-version 1` to inspect the graph.
+[Cargo.lock](../../Cargo.lock) contains 707 packages across all targets, including three workspace crates. All 704 registry archives were checked against their lockfile SHA-256 values and the license fields of their packaged Cargo.toml files. Workspace declarations come from [Cargo.toml](../../Cargo.toml). The table includes build and test dependencies. Use `cargo metadata --locked --format-version 1` to inspect the graph.
 
 | Package | Version | Declared license |
 |---|---|---|
@@ -30,8 +30,10 @@ This inventory records upstream declarations. A release still needs a review of 
 | annotate-snippets | 0.12.17 | MIT OR Apache-2.0 |
 | anstyle | 1.0.14 | MIT OR Apache-2.0 |
 | anyhow | 1.0.104 | MIT OR Apache-2.0 |
+| anymap3 | 1.1.0 | BlueOak-1.0.0 OR MIT OR Apache-2.0 |
 | arboard | 3.7.0 | MIT OR Apache-2.0 |
 | arc-swap | 1.9.3 | MIT OR Apache-2.0 |
+| array-init | 2.1.0 | MIT OR Apache-2.0 |
 | arrayref | 0.3.9 | BSD-2-Clause |
 | arrayvec | 0.7.8 | MIT OR Apache-2.0 |
 | as-raw-xcb-connection | 1.0.1 | MIT OR Apache-2.0 |
@@ -92,8 +94,8 @@ This inventory records upstream declarations. A release still needs a review of 
 | const-field-offset | 0.2.1 | MIT OR Apache-2.0 |
 | const-field-offset-macro | 0.2.1 | MIT OR Apache-2.0 |
 | convert_case | 0.10.0 | MIT |
-| core-foundation | 0.10.1 | MIT OR Apache-2.0 |
 | core-foundation | 0.9.4 | MIT OR Apache-2.0 |
+| core-foundation | 0.10.1 | MIT OR Apache-2.0 |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 |
 | core-graphics | 0.23.2 | MIT OR Apache-2.0 |
 | core-graphics-types | 0.1.3 | MIT OR Apache-2.0 |
@@ -129,6 +131,7 @@ This inventory records upstream declarations. A release still needs a review of 
 | drm-fourcc | 2.2.0 | MIT |
 | drm-sys | 0.8.1 | MIT |
 | dtor | 0.8.1 | Apache-2.0 OR MIT |
+| easyfft | 0.4.2 | MIT OR Apache-2.0 |
 | either | 1.19.0 | MIT OR Apache-2.0 |
 | embed-resource | 3.0.12 | MIT |
 | endi | 1.1.1 | MIT |
@@ -177,6 +180,7 @@ This inventory records upstream declarations. A release still needs a review of 
 | futures-util | 0.3.34 | MIT OR Apache-2.0 |
 | gbm | 0.18.0 | MIT |
 | gbm-sys | 0.4.0 | MIT |
+| generic_singleton | 0.5.3 | MIT OR Apache-2.0 |
 | gethostname | 1.1.0 | Apache-2.0 |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 |
@@ -262,6 +266,7 @@ This inventory records upstream declarations. A release still needs a review of 
 | jni-sys-macros | 0.4.1 | MIT OR Apache-2.0 |
 | jobserver | 0.1.35 | MIT OR Apache-2.0 |
 | js-sys | 0.3.107 | MIT OR Apache-2.0 |
+| kenlm-rs | 0.1.0 | LGPL-3.0-or-later |
 | keyboard-types | 0.7.0 | MIT OR Apache-2.0 |
 | keyring | 3.6.3 | MIT OR Apache-2.0 |
 | khronos_api | 3.1.0 | Apache-2.0 |
@@ -277,9 +282,9 @@ This inventory records upstream declarations. A release still needs a review of 
 | libsqlite3-sys | 0.30.1 | MIT |
 | libudev-sys | 0.1.4 | MIT |
 | linebender_resource_handle | 0.1.1 | Apache-2.0 OR MIT |
-| linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | linux-raw-sys | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | linux-raw-sys | 0.9.4 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | litemap | 0.8.3 | Unicode-3.0 |
 | litrs | 1.0.1 | MIT OR Apache-2.0 |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 |
@@ -302,9 +307,9 @@ This inventory records upstream declarations. A release still needs a review of 
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | mio | 1.2.4 | MIT |
-| molvi-core | 0.1.3 | MIT OR Apache-2.0 |
-| molvi-desktop | 0.1.3 | MIT OR Apache-2.0 |
-| molvi-mobile | 0.1.3 | MIT OR Apache-2.0 |
+| molvi-core | 0.1.4 | MIT OR Apache-2.0 |
+| molvi-desktop | 0.1.4 | MIT OR Apache-2.0 |
+| molvi-mobile | 0.1.4 | MIT OR Apache-2.0 |
 | moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 |
 | muda | 0.19.3 | Apache-2.0 OR MIT |
 | naga | 30.0.1 | MIT OR Apache-2.0 |
@@ -318,6 +323,7 @@ This inventory records upstream declarations. A release still needs a review of 
 | ndk-sys | 0.5.0+25.2.9519653 | MIT OR Apache-2.0 |
 | ndk-sys | 0.6.0+11769913 | MIT OR Apache-2.0 |
 | nix | 0.31.3 | MIT |
+| nnnoiseless | 0.5.2 | BSD-3-Clause |
 | nom | 7.1.3 | MIT |
 | nom | 8.0.0 | MIT |
 | nu-ansi-term | 0.50.3 | MIT |

@@ -110,7 +110,7 @@ steps.forEach((btn, i) => btn.onclick = () => {
   show(steps, i);
   $('#shot').src = 'media/' + ['quick-mic','examples','quick-success'][i] + '.png';
   $('#shot').alt = btn.textContent;
-  $('figcaption').textContent = btn.textContent;
+  $('#start figcaption').textContent = btn.textContent;
 });
 const canvas = $('canvas'), ctx = canvas.getContext('2d');
 const draft = $('.draft');
@@ -175,3 +175,11 @@ reduced.addEventListener('change', () => { toggle(); play(); });
 new ResizeObserver(resize).observe(canvas);
 resize();
 play();
+
+const tourButtons = [...document.querySelectorAll('.tour-controls button')];
+tourButtons.forEach((button, index) => button.addEventListener('click', () => {
+  show(tourButtons, index);
+  const image = $('#tour-shot');
+  image.src = $('#zoom').href = 'media/' + button.dataset.image + '.png';
+  image.alt = button.firstChild.textContent;
+}));

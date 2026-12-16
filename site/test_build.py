@@ -28,7 +28,7 @@ class ChannelTest(unittest.TestCase):
         (desktop / 'ui/icons/molvi-flow.png').write_bytes(b'icon')
         media = root / 'docs/media'
         media.mkdir(parents=True)
-        for name in ['quick-mic','examples','quick-success','island','cover']:
+        for name in ['quick-mic','examples','quick-success','island','cover','home','words','history','tools','preferences']:
             (media / f'{name}.png').write_bytes(b'picture')
         (root / 'private.dpapi').write_bytes(b'never publish this')
         key = Ed25519PrivateKey.generate()
@@ -52,6 +52,10 @@ class ChannelTest(unittest.TestCase):
         build.build(self.dest, self.archive, False)
         self.assertEqual((self.dest/'updates/molvi-desktop-2.0.1.exe').read_bytes(), b'MZsample')
         html = (self.dest / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('/v2.0.1/MolviFlow-2.0.1-android.apk', html)
+        self.assertNotIn('@VERSION@', html)
+        for screen in ['home', 'history', 'tools', 'words', 'preferences']:
+            self.assertTrue((self.dest/'media'/f'{screen}.png').is_file())
         for ext in ['.zip', '-setup.msi', '-setup.msi.sha256']:
             self.assertIn(f'/v2.0.1/MolviFlow-2.0.1-windows-x64{ext}', html)
         self.assertFalse(any(f.suffix in {'.dpapi', '.dll'} for f in self.dest.rglob('*')))

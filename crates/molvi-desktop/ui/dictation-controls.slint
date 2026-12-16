@@ -1,0 +1,149 @@
+import { SettingsColors } from "settings-controls.slint";
+
+component ActionSurface inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    out property <bool> hover: mouse.has-hover;
+    out property <bool> pressed: mouse.pressed;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled {root.clicked();} }
+    opacity: enabled ? 1 : 0.55;
+    border-color: SettingsColors.accent;
+    border-width: keys.has-focus ? 1px : 0px;
+    forward-focus: keys;
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                if !event.repeat { root.clicked(); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    mouse := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+}
+
+export component NavAction inherits ActionSurface {
+    in property <image> glyph;
+    in property <bool> selected;
+    in property <bool> compact;
+    private property <color> ink: selected ? SettingsColors.accent : SettingsColors.text;
+    min-width: caption.preferred-width + (compact ? 46px : 54px);
+    height: compact ? 38px : 48px;
+    border-radius: 9px;
+    background: self.pressed ? SettingsColors.border : selected ? SettingsColors.active
+        : self.hover ? SettingsColors.raised : transparent;
+    Image {
+        x: root.compact ? 8px : 12px;
+        width: 21px; height: 21px;
+        source: root.glyph; colorize: root.ink;
+    }
+    caption := Text {
+        x: root.compact ? 36px : 44px;
+        width: parent.width - self.x;
+        text: root.label;
+        color: root.ink;
+        font-size: root.compact ? 15px : 16px;
+        font-weight: root.selected ? 650 : 500;
+    }
+}
+
+export component ToolTile inherits ActionSurface {
+    in property <string> detail;
+    in property <image> glyph;
+    height: 126px;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: 12px;
+    background: self.pressed ? SettingsColors.active : self.hover ? SettingsColors.raised : SettingsColors.surface;
+    VerticalLayout {
+        padding: 16px; spacing: 6px; alignment: start;
+        HorizontalLayout {
+            height: 24px;
+            Image { width: 24px; height: 24px; source: root.glyph; colorize: SettingsColors.accent; }
+            Rectangle { horizontal-stretch: 1; }
+            Image { width: 17px; height: 17px; source: @image-url("icons/tabler/chevron-right.svg"); colorize: SettingsColors.muted; }
+        }
+        Text { text: root.label; font-size: 17px; font-weight: 600; color: SettingsColors.text; }
+        Text { text: root.detail; font-size: 13px; wrap: word-wrap; color: SettingsColors.secondary; }
+    }
+}
+
+export component MenuRow inherits ActionSurface {
+    in property <string> status;
+    in property <bool> highlighted;
+    in property <string> detail;
+    height: 66px;
+    background: self.pressed ? SettingsColors.active : self.hover ? SettingsColors.surface : transparent;
+    VerticalLayout {
+        alignment: center; padding-left: 8px; padding-right: (root.status == "" ? 40px : 56px + value.width); spacing: 3px;
+        Text { text: root.label; font-size: 16px; font-weight: 600; color: SettingsColors.text; }
+        Text { text: root.detail; font-size: 13px; overflow: elide; color: SettingsColors.secondary; }
+    }
+    value := Text {
+        text: root.status; font-size: 14px; color: root.highlighted ? SettingsColors.accent : SettingsColors.secondary;
+        width: min(185px, self.preferred-width); x: parent.width - self.width - 42px; overflow: elide;
+    }
+    Image {
+        x: parent.width - 30px; width: 18px; height: 18px;
+        source: @image-url("icons/tabler/chevron-right.svg");
+        colorize: SettingsColors.muted;
+    }
+    Rectangle { width: parent.width; height: 1px; y: parent.height - 1px; background: SettingsColors.border; }
+}
+
+// Each side mirrors the same microphone envelope, driven by the live input level.
+component Meter inherits Rectangle {
+    in property <float> level;
+    in property <bool> reverse;
+    in property <color> ink;
+    in property <bool> recording;
+    width: 155px;
+    for gain[i] in [0.08,0.16,0.28,0.12,0.31,0.55,0.22,0.17,0.41,0.94,0.64,0.32,0.19,0.38,0.78,1.0,0.6,0.25,0.08] : Rectangle {
+        x: root.reverse ? parent.width - 4px - i * 8.3px : i * 8.3px;
+        width: 3.5px;
+        height: 3px + gain * (root.recording ? 6px + root.level * 58px : 45px);
+        border-radius: 2px;
+        background: root.ink;
+        opacity: 0.26 + gain * 0.74;
+        animate height { duration: 85ms; }
+    }
+}
+
+export component RecordAction inherits ActionSurface {
+    in property <float> level;
+    in property <bool> recording;
+    private property <color> ink: recording ? #ff9a89 : SettingsColors.accent;
+    width: 468px; height: 160px;
+    border-radius: 12px;
+    HorizontalLayout {
+        y: 0px; height: 114px;
+        spacing: 22px;
+        alignment: center;
+        Meter { ink: root.ink; recording: root.recording; level: root.level; }
+        Rectangle {
+            width: 114px; height: 114px;
+            background: root.pressed ? root.ink.darker(15%) : root.hover ? root.ink.brighter(10%) : root.ink;
+            border-radius: self.width / 2;
+            Image {
+                width: 60px; height: 60px;
+                source: root.recording ? @image-url("icons/tabler/player-stop.svg") : @image-url("icons/tabler/microphone.svg");
+                colorize: #11221e;
+            }
+        }
+        Meter { reverse: true; ink: root.ink; recording: root.recording; level: root.level; }
+    }
+    Text {
+        y: 126px; text: root.label; font-size: 24px; font-weight: 700;
+        color: SettingsColors.text;
+    }
+}

@@ -1,4 +1,4 @@
-//! Explicit recovery and repeat paste. No disk, clipboard reads or automatic retry.
+//! In-memory recovery and repeat paste. Only linked edits may update an existing history row.
 use crate::{IslandWindow, PreviewWindow, SettingsWindow};
 use molvi_core::{
     output::OutputResult, session::SessionCoordinator, target::TargetWindow, ClipboardInjector,
@@ -21,7 +21,9 @@ const PARTIAL_WARNING: &str =
 
 #[derive(Default)]
 struct Buffer {
+    history_id: Option<i64>,
     revision: u64,
+    time: String,
     text: String,
     original: Option<String>,
     status: String,
@@ -31,7 +33,9 @@ struct Buffer {
     planned: Option<(String, Instant)>,
 }
 static BUFFER: Mutex<Buffer> = Mutex::new(Buffer {
+    history_id: None,
     revision: 0,
+    time: String::new(),
     text: String::new(),
     original: None,
     status: String::new(),
@@ -53,6 +57,14 @@ impl Buffer {
     fn replace(&mut self, text: &str, status: &str, delivery: Delivery) {
         self.invalidate();
         self.text = text.to_owned();
+        self.history_id = None;
+        self.time.clear();
+        #[cfg(windows)]
+        if !text.is_empty() {
+            let mut now: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
+            unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
+            self.time = format!("{:02}:{:02}", now.wHour, now.wMinute);
+        }
         self.original = None;
         self.status = status.to_owned();
         self.delivery = delivery;
@@ -79,10 +91,21 @@ impl Buffer {
         true
     }
 
-    fn forget_if_matches(&mut self, text: &str) {
-        if self.text == text || self.original.as_deref() == Some(text) {
+    fn history_changed(&mut self, id: i64, old: &str, updated: &str) {
+        if self.history_id == Some(id) && self.text == old {
+            self.polish(updated.to_owned());
+            self.status = "Исправлено в истории".into();
+        }
+    }
+
+    fn history_deleted(&mut self, id: i64, raw: &str, text: &str) {
+        if self.history_id == Some(id) {
             self.replace("", "", Delivery::Complete);
-        } else if self.planned.as_ref().is_some_and(|(t, _)| t == text) {
+        } else if self
+            .planned
+            .as_ref()
+            .is_some_and(|(t, _)| t == text || t == raw)
+        {
             self.planned = Some((String::new(), Instant::now()));
         }
     }
@@ -116,9 +139,21 @@ impl Buffer {
 }
 
 pub fn remember(text: &str, status: &str, delivery: Delivery, process: &str, force_local: bool) {
+    remember_linked(None, text, status, delivery, process, force_local)
+}
+
+pub fn remember_linked(
+    id: Option<i64>,
+    text: &str,
+    status: &str,
+    delivery: Delivery,
+    process: &str,
+    force_local: bool,
+) {
     if !text.trim().is_empty() {
         let mut b = BUFFER.lock().unwrap();
         b.replace(text, status, delivery);
+        b.history_id = id;
         b.process = process.to_owned();
         b.force_local = force_local;
     }
@@ -126,8 +161,22 @@ pub fn remember(text: &str, status: &str, delivery: Delivery, process: &str, for
 pub fn clear() {
     BUFFER.lock().unwrap().replace("", "", Delivery::Complete);
 }
-pub fn forget_if_matches(text: &str) {
-    BUFFER.lock().unwrap().forget_if_matches(text);
+pub fn history_changed(row: &crate::HistoryRecord, text: &str) {
+    if let Ok(id) = row.id.parse() {
+        BUFFER
+            .lock()
+            .unwrap()
+            .history_changed(id, &row.final_text, text);
+    }
+}
+
+pub fn history_deleted(row: &crate::HistoryRecord) {
+    if let Ok(id) = row.id.parse() {
+        BUFFER
+            .lock()
+            .unwrap()
+            .history_deleted(id, &row.raw_text, &row.final_text);
+    }
 }
 pub fn prepare_paste(text: String) -> String {
     if text.trim().is_empty() {
@@ -199,18 +248,33 @@ fn refresh_route(
 ) {
     let scenario = crate::recording::resolve_scenario(settings, store, process);
     let shortcut = if !settings.microphone_enabled {
-        "Микрофон отключён".to_owned()
+        "Микрофон отключён"
     } else if settings.hotkey_hold_or_toggle {
-        format!("Нажмите или удерживайте {}", settings.selected_hotkey)
+        "Нажмите или удерживайте"
     } else if settings.is_ptt_mode {
-        format!("Удерживайте {}", settings.selected_hotkey)
+        "Удерживайте"
     } else {
-        format!(
-            "Нажмите {} для старта и остановки",
-            settings.selected_hotkey
-        )
+        "Для старта и остановки нажмите"
     };
     ui.set_home_shortcut(shortcut.into());
+    ui.set_home_key(if settings.microphone_enabled {
+        settings
+            .selected_hotkey
+            .replace("Right Alt", "Правый Alt")
+            .into()
+    } else {
+        "".into()
+    });
+    ui.set_home_mic_enabled(settings.microphone_enabled);
+    let home =
+        crate::recording::resolve_scenario(settings, store, "Molvi Flow").and_then(|scene| {
+            crate::coordinator::home_location(
+                settings,
+                scene.as_ref(),
+                crate::recording::island_mode(island),
+            )
+        });
+    ui.set_home_location(home.unwrap_or("Проверьте настройки").into());
     let scenario = match scenario {
         Ok(value) => value,
         Err(error) => {
@@ -253,13 +317,151 @@ pub fn update_timings(t: molvi_core::session::Latencies) {
     *TIMINGS.lock().unwrap() = labels.join("   ·   ");
 }
 
+fn linked_row(b: &Buffer, store: &HistoryStore) -> Option<crate::HistoryRecord> {
+    let entry = store.history_entry(b.history_id?).ok()??;
+    (entry.final_text == b.text).then(|| crate::history::record(entry))
+}
+
+pub(crate) fn connect_editor(
+    ui: &SettingsWindow,
+    history: &crate::HistoryWindow,
+    state: Arc<Mutex<Settings>>,
+    store: Arc<HistoryStore>,
+) {
+    let revision = std::rc::Rc::new(std::cell::Cell::new(0));
+    let editing = revision.clone();
+    let weak = ui.as_weak();
+    let db = store.clone();
+    let prefs = state.clone();
+    ui.on_edit_result(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let enabled = prefs.lock().unwrap().history_enabled;
+        let b = BUFFER.lock().unwrap();
+        if ui.get_last_busy() || b.text.is_empty() || b.text != ui.get_last_text().as_str() {
+            return;
+        }
+        let linked = enabled && linked_row(&b, &db).is_some();
+        editing.set(b.revision);
+        ui.set_can_update_history(linked);
+        ui.set_update_history(linked);
+        ui.set_learn_from("".into());
+        ui.set_result_draft(b.text.as_str().into());
+        ui.set_editing_result(true);
+    });
+    let weak = ui.as_weak();
+    let history = history.as_weak();
+    let edit_store = store.clone();
+    let edit_state = state.clone();
+    let saving = revision.clone();
+    ui.on_save_result(move || {
+        let Some(ui) = weak.upgrade().filter(|ui| ui.get_editing_result()) else {
+            return;
+        };
+        let draft = ui.get_result_draft().to_string();
+        if draft.trim().is_empty() {
+            ui.set_settings_status("Введите текст или отмените правку".into());
+            return;
+        }
+        let prefs = edit_state.lock().unwrap().clone();
+        let mut b = BUFFER.lock().unwrap();
+        if b.revision != saving.get() {
+            ui.set_settings_status(
+                "Текст изменился. Скопируйте правку и откройте результат заново.".into(),
+            );
+            return;
+        }
+        let update = ui.get_update_history() && ui.get_can_update_history();
+        let mut suggestion = None;
+        if b.text != draft {
+            if update {
+                let Some(row) = linked_row(&b, &edit_store).filter(|_| prefs.history_enabled)
+                else {
+                    ui.set_can_update_history(false);
+                    ui.set_update_history(false);
+                    ui.set_settings_status(
+                        "Запись недоступна. Можно сохранить только копию на главной.".into(),
+                    );
+                    return;
+                };
+                match crate::history::save_correction(&edit_store, &prefs, &row, &draft, false) {
+                    Ok(pair) => suggestion = pair,
+                    Err(error) => {
+                        ui.set_settings_status(error.to_string().into());
+                        return;
+                    }
+                }
+            }
+            b.polish(draft.clone());
+            b.status = "Исправлено вручную".into();
+        }
+        saving.set(b.revision);
+        let app = b.process.clone();
+        drop(b);
+        ui.set_result_draft("".into());
+        ui.set_editing_result(false);
+        ui.set_last_text(draft.into());
+        ui.set_settings_status(
+            if update {
+                "Текст обновлён на главной и в истории"
+            } else {
+                "Изменена только копия на главной"
+            }
+            .into(),
+        );
+        if let Some(pair) = suggestion {
+            ui.set_learn_from(pair.from.into());
+            ui.set_learn_to(pair.to.into());
+            ui.set_learn_app(app.into());
+            ui.set_learn_count(pair.count as i32);
+        }
+        if update {
+            if let Some(h) = history.upgrade().filter(|h| {
+                h.window().is_visible() && !h.get_locked() && h.get_learn_from().is_empty()
+            }) {
+                crate::history::refresh(&h, &edit_store);
+            }
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_learn(move |app| {
+        let Some(ui) = weak.upgrade() else { return };
+        let prefs = state.lock().unwrap().clone();
+        let b = BUFFER.lock().unwrap();
+        let Some(id) = b
+            .history_id
+            .filter(|_| b.revision == revision.get() && !ui.get_learn_from().is_empty())
+        else {
+            ui.set_learn_from("".into());
+            return;
+        };
+        match crate::history::accept_correction(
+            &store,
+            &prefs,
+            id,
+            &b.text,
+            ui.get_learn_from().to_string(),
+            ui.get_learn_to().to_string(),
+            app.to_string(),
+        ) {
+            Ok(msg) => {
+                ui.set_learn_from("".into());
+                ui.set_settings_status(msg.into());
+            }
+            Err(error) => ui.set_settings_status(error.to_string().into()),
+        }
+    });
+}
+
 pub fn connect(
     ui: &SettingsWindow,
+    history: &crate::HistoryWindow,
     island: &IslandWindow,
     state: Arc<Mutex<Settings>>,
     store: Arc<HistoryStore>,
     targets: Arc<Mutex<molvi_core::target::TargetHistory>>,
+    sessions: SessionCoordinator,
 ) -> slint::Timer {
+    connect_editor(ui, history, state.clone(), store.clone());
     let weak = ui.as_weak();
     ui.on_last_copy(move || {
         if let Some(ui) = weak.upgrade() {
@@ -283,6 +485,7 @@ pub fn connect(
     ui.on_last_clear(move || {
         clear();
         if let Some(ui) = weak.upgrade() {
+            ui.set_learn_from("".into());
             ui.set_last_text("".into());
             ui.set_last_can_restore(false);
             ui.set_last_partial(false);
@@ -294,6 +497,7 @@ pub fn connect(
         let Some(ui) = weak.upgrade() else { return };
         let mut b = BUFFER.lock().unwrap();
         if !ui.get_last_busy() && b.text == ui.get_last_text().as_str() && b.restore() {
+            ui.set_learn_from("".into());
             ui.set_last_text(b.text.as_str().into());
             ui.set_last_can_restore(false);
             ui.set_settings_status("Исходный текст восстановлен".into());
@@ -381,8 +585,12 @@ pub fn connect(
             {
                 let b = BUFFER.lock().unwrap();
                 if last_revision != Some(b.revision) {
+                    if ui.get_last_text().as_str() != b.text || b.text.is_empty() {
+                        ui.set_learn_from("".into());
+                    }
                     ui.set_last_text(b.text.as_str().into());
                     ui.set_last_status(b.status.as_str().into());
+                    ui.set_last_time(b.time.as_str().into());
                     ui.set_last_error(b.delivery != Delivery::Complete);
                     ui.set_last_partial(b.delivery == Delivery::Partial);
                     ui.set_last_can_restore(b.original.is_some());
@@ -395,6 +603,12 @@ pub fn connect(
             }
             if let Some(island) = island.upgrade() {
                 let settings = state.lock().unwrap();
+                // Only trust model status when the displayed model matches the saved one.
+                ui.set_home_model_missing(
+                    settings.use_local_engine
+                        && !ui.get_local_model_ready()
+                        && ui.get_local_asr_model() == settings.local_asr_model.index() as i32,
+                );
                 let mode = crate::recording::island_mode(&island);
                 let pid = if settings.context_app {
                     targets
@@ -417,6 +631,8 @@ pub fn connect(
                     refresh_route(&ui, &island, &settings, &store, &process);
                     previous = Some((settings.clone(), mode, pid, revision));
                 }
+                ui.set_home_capturing(sessions.is_capturing());
+                ui.set_home_working(!ui.get_home_capturing() && sessions.is_busy());
                 ui.set_home_activity(
                     if island.get_is_listening() {
                         "Идёт запись"
@@ -438,6 +654,23 @@ pub fn connect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn same_text_different_history_ids_never_cross() {
+        let mut b = Buffer::default();
+        b.replace("Два", "", Delivery::Complete);
+        b.history_id = Some(2);
+        b.history_changed(1, "Два", "Три");
+        b.history_deleted(1, "Два", "Два");
+        assert_eq!(b.text, "Два");
+        b.history_changed(2, "Два", "Три");
+        assert_eq!(b.text, "Три");
+        b.polish("Мой черновик".into());
+        b.history_changed(2, "Три", "Четыре");
+        assert_eq!(b.text, "Мой черновик");
+        b.history_deleted(2, "Два", "Четыре");
+        assert!(b.text.is_empty() && b.history_id.is_none());
+    }
+
     #[test]
     fn planned_paste_expires_without_pasting_an_unrelated_result() {
         let mut b = Buffer::default();
@@ -470,7 +703,8 @@ mod tests {
         assert_eq!(b.process, "editor.exe");
         assert!(!b.restore());
         b.polish("Итог".into());
-        b.forget_if_matches("Исходник");
+        b.history_id = Some(7);
+        b.history_deleted(7, "Исходник", "Итог");
         assert!(b.text.is_empty() && !b.restore());
         b.replace("Один", "", Delivery::Complete);
         b.polish("Два".into());

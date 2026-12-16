@@ -29,12 +29,15 @@ class ProcessingWorker(context: Context, parameters: WorkerParameters) : Corouti
                         SttMode.ONLINE -> cloud.transcribe(store.audio(id), note.settings.stt)
                     }
                     // Commit recognition before any LLM/network operation; retries keep this text.
-                    store.update(id, "TRANSCRIBED", raw = raw, text = raw)
+                    val corrected = applyCorrections(raw, LocalCorrections(applicationContext).rules())
+                    store.update(id, "TRANSCRIBED", raw = raw, text = corrected)
                 }
                 if (note.polish) {
                     store.update(id, "IMPROVING")
                     val text = cloud.polish(raw, note.settings.llm)
-                    store.update(id, "READY", text = text)
+                    // Always polish the raw input. The personal dictionary stays on the device.
+                    val corrected = applyCorrections(text, LocalCorrections(applicationContext).rules())
+                    store.update(id, "READY", text = corrected)
                 } else store.update(id, "READY")
                 // Successful transcript is durable; audio is only retained for failed/pending work.
                 val audio = store.audio(id)
@@ -73,7 +76,7 @@ class ModelInstallWorker(context: Context, parameters: WorkerParameters) : Corou
             }
             Result.success()
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) { Result.failure(Data.Builder().putString("error", safeError(error)).build()) }
+        catch (error: Exception) { Result.failure(Data.Builder().putString("error", installError(error)).build()) }
     }
     companion object {
         const val NAME = "gigaam-install"
@@ -82,6 +85,13 @@ class ModelInstallWorker(context: Context, parameters: WorkerParameters) : Corou
                 OneTimeWorkRequestBuilder<ModelInstallWorker>().addTag(NAME).build())
         }
     }
+}
+
+internal fun installError(error: Exception): String = when (error) {
+    is java.net.UnknownHostException, is java.net.SocketTimeoutException ->
+        "Не удалось подключиться к серверу. Проверьте интернет и повторите загрузку."
+    is java.io.IOException -> "Проверьте интернет и свободное место на устройстве."
+    else -> "Не удалось установить модель. Повторите загрузку."
 }
 
 internal fun safeError(error: Exception): String = when (error) {

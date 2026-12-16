@@ -1,12 +1,12 @@
 import { ToolWindow, ToolAction, WindowHeading, SectionLabel, StatusLine } from "tool-window.slint";
-import { SettingsCard } from "settings-controls.slint";
+import { SettingsCard, SettingsColors } from "settings-controls.slint";
 import { LineEdit } from "editors.slint";
-import { ScrollView, ComboBox, CheckBox } from "std-widgets.slint";
+import { ListView, ComboBox, CheckBox } from "std-widgets.slint";
 
 export component ScenariosWindow inherits ToolWindow {
     title: "Сценарии — Molvi Flow";
-    width: 640px;
-    height: 544px;
+    width: 850px;
+    height: 558px;
     in-out property <[string]> names;
     in-out property <int> selected-index: 0;
     in-out property <string> scenario-name;
@@ -25,48 +25,96 @@ export component ScenariosWindow inherits ToolWindow {
     callback export-file();
     callback use-settings();
 
+    in-out property <[string]> ids;
+    in-out property <string> active-id;
+    in-out property <bool> builtin;
+    in-out property <bool> dirty;
+    in-out property <bool> deleting;
+    private property <bool> files;
+    private property <bool> active: active-id != "" && active-id == ids[selected-index];
+    private property <bool> multiple: (rules && polish) || (rules && translate) || (polish && translate);
+
     VerticalLayout {
-        padding: 20px; spacing: 12px;
-        WindowHeading { text: "Сценарии"; }
-        ComboBox { model: root.names; current-index <=> root.selected-index; selected(value) => { root.choose(self.current-index); } }
+        padding: 22px; spacing: 14px;
         HorizontalLayout {
-            spacing: 8px; alignment: start;
-            ToolAction { label: "Применить"; primary: true; clicked => { root.apply(); } }
-            ToolAction { label: "Использовать общие настройки"; clicked => { root.use-settings(); } }
+            spacing: 10px;
+            WindowHeading { text: "Сценарии"; horizontal-stretch: 1; }
+            ToolAction { label: "Импорт и экспорт"; selected: root.files; enabled: !root.deleting;
+                clicked => { root.files = !root.files; } }
         }
-        ScrollView {
-            vertical-stretch: 1;
-            horizontal-scrollbar-policy: always-off;
+        HorizontalLayout {
+            spacing: 18px; vertical-stretch: 1;
             VerticalLayout {
-                alignment: start; spacing: 10px;
-                SettingsCard {
-                    SectionLabel { text: "Этапы обработки"; }
-                    LineEdit { text <=> root.scenario-name; placeholder-text: "Название сценария"; }
-                    CheckBox { text: "Без облачных запросов"; checked <=> root.local-only; }
-                    HorizontalLayout {
-                        spacing: 12px; alignment: start;
-                        CheckBox { text: "Правила текста"; checked <=> root.rules; }
-                        CheckBox { text: "Редактирование с ИИ"; checked <=> root.polish; }
-                        CheckBox { text: "Перевод"; checked <=> root.translate; }
-                    }
-                    ComboBox {
-                        model: ["Правила → ИИ → Перевод", "Правила → Перевод → ИИ", "ИИ → Правила → Перевод", "ИИ → Перевод → Правила", "Перевод → Правила → ИИ", "Перевод → ИИ → Правила"];
-                        current-index <=> root.order-index;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px; alignment: start;
-                        ToolAction { label: "Сохранить"; clicked => { root.save(false); } }
-                        ToolAction { label: "Сохранить копию"; clicked => { root.save(true); } }
-                        ToolAction { label: "Удалить"; clicked => { root.delete(); } }
+                width: 256px; spacing: 8px;
+                ListView {
+                    vertical-stretch: 1;
+                    for name[i] in root.names : Rectangle {
+                        height: 52px;
+                        ToolAction {
+                            width: parent.width; height: 46px; label: ""; selected: root.selected-index == i;
+                            enabled: !root.dirty && !root.deleting;
+                            accessible-label: name + (root.ids[i] == root.active-id ? ", активен" : "");
+                            Text { x: 14px; width: parent.width - 34px; text: name; overflow: elide;
+                                color: root.selected-index == i ? SettingsColors.accent : SettingsColors.text; font-size: 14px; }
+                            clicked => { root.choose(i); }
+                        }
+                        if root.ids[i] == root.active-id : Rectangle {
+                            width: 8px; height: 8px; x: parent.width - 14px;
+                            border-radius: 4px; background: SettingsColors.accent;
+                        }
                     }
                 }
-                HorizontalLayout {
-                    spacing: 8px;
-                    LineEdit { horizontal-stretch: 1; text <=> root.file-path; placeholder-text: "Путь к файлу .json"; }
-                    ToolAction { label: "Импорт"; clicked => { root.import-file(); } }
-                    ToolAction { label: "Экспорт"; clicked => { root.export-file(); } }
+                ToolAction {
+                    label: "Общие настройки"; selected: root.active-id == "";
+                    enabled: !root.dirty && !root.deleting;
+                    clicked => { root.use-settings(); }
                 }
             }
+            SettingsCard {
+                horizontal-stretch: 1;
+                HorizontalLayout {
+                    SectionLabel { text: root.builtin ? "Готовый сценарий" : "Мой сценарий"; horizontal-stretch: 1; }
+                    Text { text: root.dirty ? "Есть изменения" : root.active ? "Активен" : ""; color: SettingsColors.accent; }
+                }
+                LineEdit { text <=> root.scenario-name; enabled: !root.deleting; placeholder-text: "Название сценария"; edited => { root.dirty = true; } }
+                CheckBox { text: "Работать только на компьютере"; checked <=> root.local-only; enabled: !root.deleting; toggled => {root.dirty = true;} }
+                Rectangle { height: 1px; background: SettingsColors.border; }
+                SectionLabel { text: "После распознавания"; }
+                CheckBox { text: "Применить правила оформления"; checked <=> root.rules; enabled: !root.deleting; toggled => {root.dirty = true;} }
+                CheckBox { text: "Редактировать с ИИ"; checked <=> root.polish; enabled: !root.deleting; toggled => {root.dirty = true;} }
+                CheckBox { text: "Перевести"; checked <=> root.translate; enabled: !root.deleting; toggled => {root.dirty = true;} }
+                if root.multiple : ComboBox {
+                    accessible-label: "Порядок обработки";
+                    model: ["Правила → ИИ → Перевод", "Правила → Перевод → ИИ", "ИИ → Правила → Перевод", "ИИ → Перевод → Правила", "Перевод → Правила → ИИ", "Перевод → ИИ → Правила"];
+                    enabled: !root.deleting; current-index <=> root.order-index;
+                    selected(value) => { root.dirty = true; }
+                }
+                Text {
+                    text: root.multiple ? "Выполняются только отмеченные шаги в выбранном порядке." :
+                        !root.rules && !root.polish && !root.translate ? "Останется исходный текст диктовки." : "Порядок можно изменить, если выбрано несколько шагов.";
+                    color: SettingsColors.secondary; wrap: word-wrap;
+                }
+                Rectangle { vertical-stretch: 1; }
+                if root.deleting : Text { text: "Удалить этот сценарий безвозвратно?"; color: SettingsColors.text; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    if root.dirty || root.deleting : ToolAction { label: "Отмена"; clicked => {root.choose(root.selected-index);} }
+                    if !root.builtin && !root.dirty && !root.active : ToolAction {
+                        label: root.deleting ? "Да, удалить" : "Удалить";
+                        clicked => { if root.deleting { root.delete(); } else { root.deleting = true; } }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if !root.deleting : ToolAction { label: "Сохранить копию"; primary: root.builtin && root.dirty; clicked => { root.save(true); } }
+                    if !root.builtin && root.dirty : ToolAction { label: "Сохранить"; primary: true; clicked => { root.save(false); } }
+                    if !root.dirty && !root.deleting : ToolAction { label: root.active ? "Применён" : "Применить"; enabled: !root.active; primary: true; clicked => { root.apply(); } }
+                }
+            }
+        }
+        if root.files : HorizontalLayout {
+            spacing: 8px;
+            LineEdit { horizontal-stretch: 1; text <=> root.file-path; placeholder-text: "Путь к файлу .json"; }
+            ToolAction { label: "Импорт копии"; enabled: !root.dirty && !root.deleting && root.file-path != ""; clicked => { root.import-file(); } }
+            ToolAction { label: "Экспорт в новый файл"; enabled: !root.deleting && root.file-path != ""; clicked => { root.export-file(); } }
         }
         if root.status != "" : StatusLine { message: root.status; }
     }

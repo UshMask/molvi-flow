@@ -11,6 +11,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $oldTarget = $env:CARGO_TARGET_DIR
 $oldFlags = $env:CARGO_ENCODED_RUSTFLAGS
+$oldCxx = $env:CXXFLAGS
+$oldEscaping = $env:CC_SHELL_ESCAPED_FLAGS
 
 function Assert-PublicExecutable([string]$Path, [string]$ProfilePath, [string[]]$BuildPaths) {
     # Short account names can also be common words in Windows API names.
@@ -72,6 +74,16 @@ try {
             }
         }
         $env:CARGO_ENCODED_RUSTFLAGS = $flags -join $separator
+        # KenLM uses __FILE__ in C++ headers. rustc path remapping cannot
+        # rewrite these strings. Keep the final EXE check as a separate gate.
+        if (!$Lite) {
+            $mapping = "/pathmap:$profilePath=Z:\build\home"
+            if ($profilePath -match '\s' -or $oldEscaping -eq '1') {
+                $env:CC_SHELL_ESCAPED_FLAGS = '1'
+                $mapping = "'" + $mapping.Replace("'", "'\''") + "'"
+            }
+            $env:CXXFLAGS = "$oldCxx /experimental:deterministic $mapping"
+        }
     }
 
     $buildArgs = @('build', '--release', '--locked', '-p', 'molvi-desktop')
@@ -92,6 +104,8 @@ try {
     else { Write-Host "$mode build: $out" }
     if (!$Lite) { Write-Host 'Ship with DirectML.dll from the same release directory.' }
 } finally {
+    $env:CXXFLAGS = $oldCxx
+    $env:CC_SHELL_ESCAPED_FLAGS = $oldEscaping
     $env:CARGO_ENCODED_RUSTFLAGS = $oldFlags
     $env:CARGO_TARGET_DIR = $oldTarget
     Pop-Location

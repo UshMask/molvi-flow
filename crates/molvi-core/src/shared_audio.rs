@@ -8,9 +8,15 @@ use std::sync::{
 
 pub(crate) type Reply<T> = mpsc::Sender<Result<T, String>>;
 pub(crate) enum Command {
-    Begin(Reply<()>),
+    Begin(bool, Reply<()>),
     End(Reply<Vec<f32>>),
-    Subscribe(u64, mpsc::SyncSender<Vec<f32>>, Arc<AtomicBool>, Reply<()>),
+    Subscribe(
+        u64,
+        bool,
+        mpsc::SyncSender<Vec<f32>>,
+        Arc<AtomicBool>,
+        Reply<()>,
+    ),
     Unsubscribe(u64),
     Rewind(usize, Reply<()>),
     Snapshot(usize, Reply<Vec<f32>>),
@@ -49,15 +55,17 @@ impl Resampler {
     }
 }
 
+type Subscriber = (mpsc::SyncSender<Vec<f32>>, Arc<AtomicBool>, bool);
 pub(crate) struct SharedAudio {
     rate: u32,
     resampler: Resampler,
     recording: Option<Vec<f32>>,
     record_error: Option<String>,
     error: Option<String>,
+    recent: VecDeque<f32>,
     rewind: VecDeque<f32>,
     capacity: usize,
-    subscribers: BTreeMap<u64, (mpsc::SyncSender<Vec<f32>>, Arc<AtomicBool>)>,
+    subscribers: BTreeMap<u64, Subscriber>,
 }
 impl SharedAudio {
     pub(crate) fn new(rate: u32) -> Self {
@@ -67,6 +75,7 @@ impl SharedAudio {
             recording: None,
             record_error: None,
             error: None,
+            recent: VecDeque::new(),
             rewind: VecDeque::new(),
             capacity: 0,
             subscribers: BTreeMap::new(),
@@ -74,8 +83,9 @@ impl SharedAudio {
     }
     pub(crate) fn fail(&mut self) {
         self.error = Some("Аудиоустройство потеряло данные. Выключите и включите захват.".into());
+        self.recent.clear();
         self.rewind.clear();
-        for (_, failed) in self.subscribers.values() {
+        for (_, failed, _) in self.subscribers.values() {
             failed.store(true, Ordering::Release);
         }
         self.subscribers.clear();
@@ -91,6 +101,14 @@ impl SharedAudio {
                 recording.extend_from_slice(samples);
             }
         }
+        // Only while a live consumer already holds the stream.
+        if self.recording.is_none() && self.subscribers.values().any(|v| v.2) {
+            let limit = self.rate as usize * 3 / 10;
+            let tail = &samples[samples.len().saturating_sub(limit)..];
+            self.recent
+                .drain(..(self.recent.len() + tail.len()).saturating_sub(limit));
+            self.recent.extend(tail);
+        }
         if self.capacity > 0 {
             for &sample in samples {
                 if self.rewind.len() == self.capacity {
@@ -103,7 +121,7 @@ impl SharedAudio {
         let frame = self.resampler.push(samples);
         if !frame.is_empty() {
             self.subscribers
-                .retain(|_, (tx, failed)| match tx.try_send(frame.clone()) {
+                .retain(|_, (tx, failed, _)| match tx.try_send(frame.clone()) {
                     Ok(()) => true,
                     Err(_) => {
                         failed.store(true, Ordering::Release);
@@ -114,13 +132,18 @@ impl SharedAudio {
     }
     pub(crate) fn command(&mut self, command: Command) {
         match command {
-            Command::Begin(reply) => {
+            Command::Begin(pre, reply) => {
                 let result = if let Some(error) = &self.error {
                     Err(error.clone())
                 } else if self.recording.is_some() {
                     Err("Уже идёт запись".into())
                 } else {
-                    self.recording = Some(Vec::new());
+                    self.recording = Some(if pre && self.subscribers.values().any(|v| v.2) {
+                        self.recent.drain(..).collect()
+                    } else {
+                        Vec::new()
+                    });
+                    self.recent.clear();
                     self.record_error = None;
                     Ok(())
                 };
@@ -138,17 +161,20 @@ impl SharedAudio {
                 };
                 let _ = reply.send(result);
             }
-            Command::Subscribe(id, tx, failed, reply) => {
+            Command::Subscribe(id, pre, tx, failed, reply) => {
                 let result = if let Some(error) = &self.error {
                     Err(error.clone())
                 } else {
-                    self.subscribers.insert(id, (tx, failed));
+                    self.subscribers.insert(id, (tx, failed, pre));
                     Ok(())
                 };
                 let _ = reply.send(result);
             }
             Command::Unsubscribe(id) => {
                 self.subscribers.remove(&id);
+                if !self.subscribers.values().any(|v| v.2) {
+                    self.recent.clear()
+                }
             }
             Command::Rewind(seconds, reply) => {
                 self.capacity = seconds.min(120) * self.rate as usize;
@@ -202,15 +228,36 @@ mod tests {
         }
     }
     #[test]
+    fn context_is_bounded_and_only_added_on_request() {
+        let mut s = SharedAudio::new(16000);
+        let (tx, _rx) = mpsc::sync_channel(5);
+        s.command(Command::Subscribe(
+            1,
+            true,
+            tx,
+            Arc::new(AtomicBool::new(false)),
+            mpsc::channel().0,
+        ));
+        for pre in [false, true] {
+            s.push(&vec![0.1; 16000]);
+            s.command(Command::Begin(pre, mpsc::channel().0));
+            assert_eq!(
+                s.recording.as_ref().unwrap().len(),
+                if pre { 4800 } else { 0 }
+            );
+            s.command(Command::End(mpsc::channel().0));
+        }
+    }
+    #[test]
     fn slow_subscriber_does_not_damage_recording_or_rewind() {
         let mut state = SharedAudio::new(16000);
         let (tx, _rx) = mpsc::sync_channel(1);
         let failed = Arc::new(AtomicBool::new(false));
         let (reply, ready) = mpsc::channel();
-        state.command(Command::Subscribe(1, tx, failed.clone(), reply));
+        state.command(Command::Subscribe(1, false, tx, failed.clone(), reply));
         ready.recv().unwrap().unwrap();
         let (reply, _) = mpsc::channel();
-        state.command(Command::Begin(reply));
+        state.command(Command::Begin(false, reply));
         let (reply, _) = mpsc::channel();
         state.command(Command::Rewind(1, reply));
         state.push(&vec![0.1; 16000]);
@@ -231,7 +278,7 @@ mod tests {
     fn capture_loss_invalidates_both_consumers_and_buffer() {
         let mut state = SharedAudio::new(16000);
         let (reply, _) = mpsc::channel();
-        state.command(Command::Begin(reply));
+        state.command(Command::Begin(false, reply));
         let (reply, _) = mpsc::channel();
         state.command(Command::Rewind(30, reply));
         state.push(&[0.5; 100]);

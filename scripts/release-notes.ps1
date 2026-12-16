@@ -14,11 +14,15 @@ $asset = "$url/releases/download/v$Version/MolviFlow-$Version-windows-x64"
 
 Завершите предыдущую версию через значок в трее. Запустите MSI или распакуйте ZIP целиком в новую папку. Для локальной диктовки установите GigaAM v4 (около 243 МБ) через мастер. Ключ API не требуется.
 
+**[Скачать APK для Android 8+]($url/releases/download/v$Version/MolviFlow-$Version-android.apk)** · [Как подключить телефон к ПК]($url/blob/v$Version/android/PC_EXCHANGE.md)
+
+Экспериментальная версия для телефона «Молви Бета». Локальные заметки используют GigaAM v3. APK устанавливается отдельно от отладочного приложения и не переносит его данные. Проверка на физическом телефоне ещё предстоит.
+
 ### Изменения в $Version
 
 $($section.Groups[1].Value.Trim())
 
-При необходимости установите [Microsoft Visual C++ x64](https://aka.ms/vc14/vc_redist.x64.exe). Сверьте SHA-256 перед запуском. Подпись канала обновлений и сертификат Windows проверяются отдельно.
+При необходимости установите [Microsoft Visual C++ x64](https://aka.ms/vc14/vc_redist.x64.exe). Сверьте SHA-256 перед запуском. У MSI и EXE нет сертификата издателя Windows. Для канала обновлений используется подпись Ed25519.
 
-[Инструкция со скриншотами]($url/blob/v$Version/docs/quickstart.md) · [English]($url/blob/main/README.en.md) · [Сообщить об ошибке]($url/issues/new/choose)
+[Обзор интерфейса](https://ushmask.github.io/molvi-flow/#tour) · [Инструкция со скриншотами]($url/blob/v$Version/docs/quickstart.md) · [English]($url/blob/main/README.en.md) · [Сообщить об ошибке]($url/issues/new/choose)
 "@ | Set-Content -LiteralPath $Destination -Encoding utf8NoBOM

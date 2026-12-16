@@ -118,6 +118,8 @@ pub enum LocalAsrModel {
     GigaAmV3,
     GigaAmV4,
     MultilingualV2,
+    V4Rnnt,
+    V4Fp32,
 }
 
 impl LocalAsrModel {
@@ -125,6 +127,8 @@ impl LocalAsrModel {
         match index {
             1 => Self::GigaAmV4,
             2 => Self::MultilingualV2,
+            3 => Self::V4Rnnt,
+            4 => Self::V4Fp32,
             _ => Self::GigaAmV3,
         }
     }
@@ -134,12 +138,16 @@ impl LocalAsrModel {
             Self::GigaAmV3 => 0,
             Self::GigaAmV4 => 1,
             Self::MultilingualV2 => 2,
+            Self::V4Rnnt => 3,
+            Self::V4Fp32 => 4,
         }
     }
 
     pub fn id(self) -> &'static str {
         match self {
             Self::GigaAmV3 => "gigaam-v3-e2e-ctc-int8",
+            Self::V4Rnnt => "gigaam-v4-e2e-rnnt-int8",
+            Self::V4Fp32 => "gigaam-v4-e2e-ctc-fp32",
             Self::GigaAmV4 => "gigaam-v4-e2e-ctc-int8",
             Self::MultilingualV2 => "gigaam-multilingual-v2-e2e-rnnt-int8",
         }
@@ -149,6 +157,8 @@ impl LocalAsrModel {
         match self {
             Self::GigaAmV3 => "GigaAM v3 CTC",
             Self::GigaAmV4 => "GigaAM v4 CTC",
+            Self::V4Rnnt => "GigaAM v4 RNN-T INT8",
+            Self::V4Fp32 => "GigaAM v4 CTC FP32",
             Self::MultilingualV2 => "GigaAM Multilingual v2",
         }
     }
@@ -249,11 +259,16 @@ pub struct Settings {
     pub vocabulary_text: String,
     pub fix_terms_by_rules: bool,
     pub pass_vocab_to_llm: bool,
+    pub capture_edges: bool,
+    pub ctc_beam: bool,
+    pub kenlm_enabled: bool,
+    pub rnnoise_enabled: bool,
     pub smart_formatting: bool,
     pub windows_commands_enabled: bool,
     pub local_llm_enabled: bool,
     pub auto_update_enabled: bool,
     pub local_llm_path: String,
+    pub kenlm_path: String,
     pub update_channel: String,
     pub update_public_key: String,
     pub voice_commands_enabled: bool,
@@ -331,11 +346,16 @@ impl Default for Settings {
             vocabulary_text: String::new(),
             fix_terms_by_rules: true,
             pass_vocab_to_llm: false,
+            capture_edges: false,
+            ctc_beam: false,
+            kenlm_enabled: false,
+            rnnoise_enabled: false,
             smart_formatting: false,
             windows_commands_enabled: false,
             local_llm_enabled: false,
             auto_update_enabled: false,
             local_llm_path: String::new(),
+            kenlm_path: String::new(),
             update_channel: String::new(),
             update_public_key: String::new(),
             voice_commands_enabled: false,
@@ -480,6 +500,10 @@ impl Settings {
             // Only honour consent granted through the new, visible checkbox.
             pass_vocab_to_llm: read_bool(store, "pass_vocab_to_llm", false)
                 && read_bool(store, "vocabulary_consent_v1", false),
+            capture_edges: read_bool(store, "capture_edges", defaults.capture_edges),
+            ctc_beam: read_bool(store, "ctc_beam", defaults.ctc_beam),
+            kenlm_enabled: read_bool(store, "kenlm_enabled", defaults.kenlm_enabled),
+            rnnoise_enabled: read_bool(store, "rnnoise_enabled", defaults.rnnoise_enabled),
             smart_formatting: read_bool(store, "smart_formatting", defaults.smart_formatting),
             windows_commands_enabled: read_bool(
                 store,
@@ -493,6 +517,7 @@ impl Settings {
                 defaults.auto_update_enabled,
             ),
             local_llm_path: read_string(store, "local_llm_path", &defaults.local_llm_path),
+            kenlm_path: read_string(store, "kenlm_path", &defaults.kenlm_path),
             update_channel: read_string(store, "update_channel", &defaults.update_channel),
             update_public_key: read_string(store, "update_public_key", &defaults.update_public_key),
             voice_commands_enabled: read_bool(
@@ -713,6 +738,13 @@ impl Settings {
                 "voice_commands_enabled",
                 bool_to_setting(normalized.voice_commands_enabled),
             ),
+            ("capture_edges", bool_to_setting(normalized.capture_edges)),
+            ("ctc_beam", bool_to_setting(normalized.ctc_beam)),
+            ("kenlm_enabled", bool_to_setting(normalized.kenlm_enabled)),
+            (
+                "rnnoise_enabled",
+                bool_to_setting(normalized.rnnoise_enabled),
+            ),
             (
                 "smart_formatting",
                 bool_to_setting(normalized.smart_formatting),
@@ -730,6 +762,7 @@ impl Settings {
                 bool_to_setting(normalized.auto_update_enabled),
             ),
             ("local_llm_path", normalized.local_llm_path.clone()),
+            ("kenlm_path", normalized.kenlm_path.clone()),
             ("update_channel", normalized.update_channel.clone()),
             ("update_public_key", normalized.update_public_key.clone()),
             ("show_island", bool_to_setting(normalized.show_island)),
@@ -1140,11 +1173,16 @@ mod tests {
         assert_eq!(settings.vocabulary_text, "");
         assert!(settings.fix_terms_by_rules);
         assert!(!settings.pass_vocab_to_llm);
+        assert!(!settings.capture_edges);
+        assert!(!settings.ctc_beam);
+        assert!(!settings.kenlm_enabled);
+        assert!(!settings.rnnoise_enabled);
         assert!(!settings.smart_formatting);
         assert!(!settings.windows_commands_enabled);
         assert!(!settings.local_llm_enabled);
         assert!(!settings.auto_update_enabled);
         assert!(settings.local_llm_path.is_empty());
+        assert!(settings.kenlm_path.is_empty());
         assert!(settings.update_channel.is_empty());
         assert!(settings.update_public_key.is_empty());
         assert!(!settings.voice_commands_enabled);
@@ -1180,6 +1218,11 @@ mod tests {
         assert_eq!(loaded.local_asr_language, "kk");
         assert_eq!(local_asr_language_index(&loaded.local_asr_language), 3);
 
+        for model in [LocalAsrModel::V4Rnnt, LocalAsrModel::V4Fp32] {
+            settings.local_asr_model = model;
+            settings.save(&store).unwrap();
+            assert_eq!(Settings::load(&store).local_asr_model, model);
+        }
         store.set_setting("local_asr_model", "99").unwrap();
         store.set_setting("local_asr_language", "xx").unwrap();
         let loaded = Settings::load(&store);
@@ -1377,11 +1420,16 @@ mod tests {
             vocabulary_text: "Rust\nSlint".to_string(),
             fix_terms_by_rules: false,
             pass_vocab_to_llm: true,
+            capture_edges: true,
+            ctc_beam: true,
+            kenlm_enabled: true,
+            rnnoise_enabled: true,
             smart_formatting: true,
             windows_commands_enabled: true,
             local_llm_enabled: true,
             auto_update_enabled: true,
             local_llm_path: "test-local_llm_path".into(),
+            kenlm_path: "test-kenlm_path".into(),
             update_channel: "test-update_channel".into(),
             update_public_key: "test-update_public_key".into(),
             voice_commands_enabled: true,

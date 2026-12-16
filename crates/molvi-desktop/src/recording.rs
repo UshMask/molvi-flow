@@ -120,6 +120,13 @@ pub struct Services {
     pub wake_service: Arc<wake::WakeWordService>,
     pub wake_rx: tokio::sync::mpsc::UnboundedReceiver<wake::WakeEvent>,
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    Home,
+    Shortcut,
+    Wake,
+}
+
 pub struct Bindings {
     pub start: Arc<dyn Fn(&str) + Send + Sync>,
     pub stop: Arc<dyn Fn() + Send + Sync>,
@@ -147,7 +154,7 @@ pub fn connect(
     } = services;
     let active_capture = Arc::new(Mutex::new(None::<CaptureHandle>));
     let active_session = Arc::new(Mutex::new(None::<SessionTicket>));
-    let target_window = Arc::new(Mutex::new(TargetWindow::default()));
+    let target_window = Arc::new(Mutex::new(None::<TargetWindow>));
 
     if let Some(window) = window_weak.upgrade() {
         let weak = window_weak.clone();
@@ -202,7 +209,7 @@ pub fn connect(
         let window_weak = window_weak.clone();
         let preview_weak = preview_weak.clone();
 
-        Arc::new(move |mode_label: &str, by_wake_word: bool| {
+        Arc::new(move |mode_label: &str, origin: Origin| {
             if sessions.is_busy() {
                 return;
             }
@@ -219,11 +226,23 @@ pub fn connect(
                 return;
             }
             let mut config = settings_state.lock().unwrap().clone();
-            let target = target_history
-                .lock()
-                .unwrap()
-                .observe(TargetWindow::current());
-            let mut app_ctx = ActiveAppContext::for_process(target.process_id());
+            let target = (origin != Origin::Home).then(|| {
+                target_history
+                    .lock()
+                    .unwrap()
+                    .observe(TargetWindow::current())
+            });
+            let mut app_ctx = if let Some(target) = target {
+                ActiveAppContext::for_process(target.process_id())
+            } else {
+                // Do not sample another application's text, OCR or selection.
+                config.windows_commands_enabled = false;
+                ActiveAppContext {
+                    process_name: "Molvi Flow".into(),
+                    category: AppCategory::General,
+                    snapshot: None,
+                }
+            };
             let mode_label = match mode_label {
                 "RU" => island_mode(&w),
                 // The explicit translate shortcut still honours the polish toggle.
@@ -243,7 +262,9 @@ pub fn connect(
             };
             *target_window.lock().unwrap() = target;
             *active_session.lock().unwrap() = Some(ticket.clone());
-            app_ctx.begin_snapshot(target, &ticket.settings);
+            if let Some(target) = target {
+                app_ctx.begin_snapshot(target, &ticket.settings);
+            }
             tracing::info!(
                 "Active target application: {} ({:?})",
                 app_ctx.process_name,
@@ -251,7 +272,7 @@ pub fn connect(
             );
             *target_app_context.lock().unwrap() = app_ctx;
 
-            let (handle, ready) = match capture.begin() {
+            let (handle, ready) = match capture.begin_with_context(ticket.settings.capture_edges) {
                 Ok(value) => value,
                 Err(error) => {
                     ticket.transition(SessionState::Error);
@@ -289,7 +310,9 @@ pub fn connect(
                     let _ = pw.hide();
                 }
             }
-            target.restore_from_own_ui();
+            if let Some(target) = target {
+                target.restore_from_own_ui();
+            }
             let mode = mode_label.to_string();
             let window = window_weak.clone();
             let preview = preview_weak.clone();
@@ -315,7 +338,7 @@ pub fn connect(
                         return;
                     }
                     *started.lock().unwrap() = Some(Instant::now());
-                    if by_wake_word {
+                    if origin == Origin::Wake {
                         sound::play_wake_cue();
                     } else {
                         sound::play_start_cue();
@@ -392,7 +415,7 @@ pub fn connect(
                   samples: Vec<f32>,
                   mode: String,
                   app_ctx: ActiveAppContext,
-                  target: TargetWindow| {
+                  target: Option<TargetWindow>| {
                 let w_weak = window_weak.clone();
                 let p_weak = preview_weak.clone();
                 let settings_ui = settings_ui.clone();
@@ -463,9 +486,6 @@ pub fn connect(
             w.set_is_preparing(false);
             w.set_is_processing(true);
 
-            // Play tactile stop audio cue
-            sound::play_stop_cue();
-
             if let Some(pw) = preview_weak.upgrade() {
                 pw.set_tone(crate::PreviewTone::Working);
                 pw.set_status("Распознаю…".into());
@@ -473,25 +493,6 @@ pub fn connect(
 
             *recording_start_time.lock().unwrap() = None;
             let handle = active_capture.lock().unwrap().clone();
-            let stopping = handle
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("Нет активной записи"))
-                .and_then(|h| h.stop());
-            let stopping = match stopping {
-                Ok(value) => value,
-                Err(error) => {
-                    ticket.transition(SessionState::Error);
-                    session_message(
-                        ticket,
-                        window_weak.clone(),
-                        preview_weak.clone(),
-                        error.to_string(),
-                        false,
-                    );
-                    return;
-                }
-            };
-
             let mode = active_mode.lock().unwrap().clone();
             let app_ctx = {
                 let guard = target_app_context.lock().unwrap();
@@ -501,7 +502,20 @@ pub fn connect(
             let p_weak = preview_weak.clone();
             let process_audio = process_audio.clone();
             tokio::spawn(async move {
-                let result = stopping.wait().await;
+                if ticket.settings.capture_edges {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
+                let result = match handle
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("Нет активной записи"))
+                    .and_then(|h| h.stop())
+                {
+                    Ok(stopping) => stopping.wait().await,
+                    Err(error) => Err(error),
+                };
+                if result.is_ok() {
+                    sound::play_stop_cue();
+                }
                 drop(handle);
                 let samples = match result {
                     Ok(samples) => samples,
@@ -516,6 +530,61 @@ pub fn connect(
             });
         })
     };
+
+    if let Some(ui) = settings_weak.upgrade() {
+        let start = start_recording.clone();
+        let stop = stop_recording.clone();
+        let sessions = sessions.clone();
+        let weak = ui.as_weak();
+        let owner = target_window.clone();
+        let activity = sessions.clone();
+        let stop_on_leave = stop.clone();
+        let page = ui.as_weak();
+        ui.on_allow_leave(move || {
+            let Some(ui) = page.upgrade() else {
+                return false;
+            };
+            if ui.get_editing_result() {
+                if !crate::retention::confirm("Отменить несохранённую правку текста и выйти?")
+                {
+                    return false;
+                }
+                ui.set_editing_result(false);
+                ui.set_result_draft("".into());
+            }
+            if activity.is_capturing() && owner.lock().unwrap().is_none() {
+                if !crate::retention::confirm(
+                    "Завершить диктовку и выйти? Текст появится в Molvi Flow.",
+                ) {
+                    return false;
+                }
+                if activity.is_capturing() && owner.lock().unwrap().is_none() {
+                    stop_on_leave();
+                }
+            }
+            if ui.get_phone_running() && !ui.get_phone_stopping() {
+                if !crate::retention::confirm("Остановить обмен с телефоном и выйти из раздела?")
+                {
+                    return false;
+                }
+                if ui.get_phone_running() && !ui.get_phone_stopping() {
+                    ui.invoke_phone_transfer();
+                }
+            }
+            true
+        });
+        ui.on_home_toggle(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if sessions.is_capturing() {
+                stop();
+            } else if !sessions.is_busy() {
+                ui.set_settings_status("".into());
+                start("RU", Origin::Home);
+            }
+        });
+        let cancel = cancel_recording.clone();
+        ui.on_home_cancel(move || cancel());
+    }
 
     let run_rewind = {
         let target_history = target_history.clone();
@@ -532,7 +601,7 @@ pub fn connect(
                 return;
             }
             if !settings_state.lock().unwrap().rewind_enabled {
-                show_error(&window_weak, &preview_weak, "Включите Audio Rewind в Настройках → Данные. Он запоминает системный звук только после включения.");
+                show_error(&window_weak, &preview_weak, "Откройте «Инструменты» → «Последние секунды» и включите запись системного звука. Звук запоминается только после включения.");
                 return;
             }
             let mut config = settings_state.lock().unwrap().clone();
@@ -582,7 +651,9 @@ pub fn connect(
                     Err(error) => Err(error),
                 };
                 match result {
-                    Ok(samples) => process_audio(ticket, samples, "REWIND".into(), app_ctx, target),
+                    Ok(samples) => {
+                        process_audio(ticket, samples, "REWIND".into(), app_ctx, Some(target))
+                    }
                     Err(error) => {
                         if ticket.transition(SessionState::Error) {
                             session_message(ticket, w_weak, p_weak, error.to_string(), false);
@@ -656,7 +727,7 @@ pub fn connect(
             let (ready, _, status) = wake::probe_models();
             if ready {
                 let config = wake::config_for_keyword(&wake_settings.wake_word_keyword);
-                match wake_service.start(config) {
+                match wake_service.start(config, wake_settings.capture_edges) {
                     Ok(()) => settings_window.set_wake_word_status(wake_service.status().into()),
                     Err(err) => settings_window.set_wake_word_status(format!("⚠️ {}", err).into()),
                 }
@@ -707,7 +778,7 @@ pub fn connect(
                         WordDetected { keyword, score } => {
                             tracing::info!("Wake Word '{}' detected (score {:.3})", keyword, score);
                             let previous = active_session.lock().unwrap().as_ref().map(|t| t.id);
-                            start("RU", true);
+                            start("RU", Origin::Wake);
                             let Some(ticket) = active_session.lock().unwrap().clone() else {
                                 return;
                             };
@@ -777,7 +848,7 @@ pub fn connect(
     }
 
     Bindings {
-        start: Arc::new(move |mode| start_recording(mode, false)),
+        start: Arc::new(move |mode| start_recording(mode, Origin::Shortcut)),
         stop: stop_recording,
         cancel: cancel_recording,
         rewind: run_rewind,

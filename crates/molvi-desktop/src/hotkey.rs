@@ -2,7 +2,7 @@
 
 use molvi_core::key_chord::{ALT, CTRL, CTRL_WIN, SHIFT, WIN};
 use std::cell::RefCell;
-use std::sync::mpsc as control;
+use std::sync::{mpsc as control, Mutex};
 use tokio::sync::mpsc;
 use windows_sys::Win32::Foundation::LRESULT;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -144,7 +144,7 @@ enum Command {
 pub struct HotkeyManager {
     thread_id: u32,
     commands: control::Sender<Command>,
-    worker: Option<std::thread::JoinHandle<()>>,
+    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 // Only the hook's own thread can access this state. Cross-thread updates are messages.
@@ -401,7 +401,7 @@ impl HotkeyManager {
             Self {
                 thread_id,
                 commands,
-                worker: Some(worker),
+                worker: Mutex::new(Some(worker)),
             },
             receiver,
         )
@@ -414,18 +414,30 @@ impl HotkeyManager {
         }
     }
     pub fn is_installed(&self) -> bool {
-        self.thread_id != 0 && self.worker.as_ref().is_some_and(|w| !w.is_finished())
+        self.thread_id != 0
+            && self
+                .worker
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|w| !w.is_finished())
     }
     pub fn apply_config(&self, config: HotkeyConfig) {
         self.send(Command::Configure(config));
     }
+    pub fn shutdown(&self) {
+        let worker = self.worker.lock().unwrap().take();
+        if let Some(worker) = worker {
+            self.send(Command::Stop);
+            if worker.join().is_err() {
+                tracing::error!("Keyboard worker failed during shutdown");
+            }
+        }
+    }
 }
 impl Drop for HotkeyManager {
     fn drop(&mut self) {
-        self.send(Command::Stop);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        self.shutdown();
     }
 }
 fn is_injected(flags: u32) -> bool {

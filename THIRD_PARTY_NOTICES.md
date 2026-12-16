@@ -8,6 +8,10 @@ Portions of the text rules, filler handling, quotation formatting, term correcti
 
 The desktop SVGs `checkmark`, `dismiss`, `mic`, `pin`, `settings`, `sparkle` and `translate` use paths from [Fluent System Icons](https://github.com/microsoft/fluentui-system-icons/tree/9bfae3d782fda4c8764f2128cec4d0dda160b283) via Voica. [MIT notice](licenses/FluentSystemIcons/LICENSE), copyright 2020 Microsoft Corporation. The collapse control (`fold-preview.svg`) and radial gradient (`voice-halo.svg`) were drawn in SVG for this project. The magnifier (`search.svg`) is a circle and line introduced in project commit `1907b20`. Its earlier origin is unverified.
 
+## Tabler Icons
+
+The desktop files under `ui/icons/tabler` and the Android `tabler_*` vector drawables are adapted from [Tabler Icons 3.34.1](https://github.com/tabler/tabler-icons/tree/v3.34.1), copyright 2020–2024 Paweł Kuna. [MIT license](licenses/Tabler-Icons-MIT.txt). Changes cover stroke styling and Android vector resource conversion.
+
 ## Molvi Flow artwork
 
 The project’s November 2026 image generation brief specified a mint waveform over a rounded blue slate badge for the Windows icon. The 64 × 64 frame of `assets/molvi-flow.ico` matches `ui/icons/molvi-flow.png` pixel for pixel. The brief documents the design intent. The original generation output and a complete export record have not been independently verified.
@@ -64,3 +68,9 @@ The separately downloaded [GigaAM v3](https://github.com/salute-developers/GigaA
 ## Optional local text engine
 
 The Windows CPU distribution under `local-ai/` uses [llama.cpp build b13171](https://github.com/ggml-org/llama.cpp/releases/tag/b13171). Retain the [llama.cpp MIT license](licenses/llama.cpp-b13171/LICENSE-llama.cpp) and [LLVM OpenMP license with LLVM exceptions](licenses/llama.cpp-b13171/LICENSE-LLVM-OpenMP) alongside these binaries. The engine loads a separately supplied GGUF file subject to its own model terms. See [the preparation script](scripts/prepare-local-ai.ps1) for hashes and the file allowlist.
+
+## Local speech quality options
+
+- [kenlm-rs 0.1.0](https://crates.io/crates/kenlm-rs/0.1.0) provides the C++ KenLM query engine and Rust bindings, LGPL-3.0-or-later. See [component notices](licenses/kenlm-rs/LICENSE), [LGPL](licenses/kenlm-rs/COPYING.LESSER.3) and [GPL](licenses/kenlm-rs/COPYING.3). The sources are compiled by Cargo with the local-ai feature.
+- [nnnoiseless 0.5.2](https://crates.io/crates/nnnoiseless/0.5.2) implements RNNoise in Rust. See [BSD notice and acknowledgments](licenses/nnnoiseless/COPYING).
+- The optional local test file ru.arpa was generated from Russian sentences contributed by [Tatoeba contributors](https://tatoeba.org/en/downloads) ([licensing information](https://tatoeba.org/en/terms_of_use)). The training script lowercases, normalizes, counts and prunes Russian n-grams. Neither the source corpus nor the derived model is embedded in the executable.

@@ -27,7 +27,7 @@ internal fun PcExchangePanel(model: MolviViewModel, state: UiState, note: Note?)
     var kind by remember(choices) { mutableStateOf(choices.firstOrNull()) }
     // Never persist the pairing code in saved instance state.
     var code by remember { mutableStateOf("") }
-    var microphone by remember { mutableStateOf(false) }
+    var microphone by remember(note?.id) { mutableStateOf(note == null) }
     val context = LocalContext.current
     fun startMic() {
         if (code.isBlank() || !microphone || note != null) return
@@ -43,7 +43,7 @@ internal fun PcExchangePanel(model: MolviViewModel, state: UiState, note: Note?)
         if (it != null) model.saveBackup(it)
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Обмен с ПК", style = MaterialTheme.typography.titleLarge)
+        Text("Связь с ПК", style = MaterialTheme.typography.titleLarge)
         if (state.pcMessage.isNotBlank()) Text(state.pcMessage, color = MaterialTheme.colorScheme.tertiary)
         if (state.exchanging) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -58,20 +58,57 @@ internal fun PcExchangePanel(model: MolviViewModel, state: UiState, note: Note?)
             TextButton(onClick = model::discardBackup) { Text("Удалить копию из памяти") }
             return@Column
         }
-        Text("В одной домашней сети выберите на ПК то же действие и включите приём. Код действует пять минут для одной передачи.")
-        if (note == null) {
-            FilterChip(selected = microphone, onClick = { microphone = true; source = null },
-                label = { Text("Телефон как микрофон") })
-            if (microphone) Text("Прямой звук до 15 минут. Распознавание на ПК без облака и сохранения аудио. При выходе с экрана микрофон выключится.")
-            else Text("Словари и сценарии передаются как резервные файлы JSON. Для передачи заметки откройте её в списке.", style = MaterialTheme.typography.bodySmall)
-        }
-        choices.forEach { option ->
-            FilterChip(selected = !microphone && kind == option, onClick = {
-                microphone = false
-                if (kind != option) { source = null; kind = option }
-            }, label = { Text(option.title) })
-        }
         val selected = kind ?: return@Column
+        if (note == null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilterChip(selected = microphone, onClick = { microphone = true; source = null },
+                    label = { Text("Микрофон") })
+                FilterChip(selected = !microphone, onClick = { microphone = false },
+                    label = { Text("Файлы") })
+            }
+            if (microphone) {
+                Text("Телефон как микрофон", style = MaterialTheme.typography.titleMedium)
+                Text("Звук передаётся до 15 минут. Компьютер распознаёт речь локально. При выходе с экрана микрофон выключится.")
+            } else {
+                Text("Словари и сценарии", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (send in listOf(true, false)) {
+                        FilterChip(selected = selected.upload == send, onClick = {
+                            if (selected.upload != send) {
+                                source = null
+                                kind = choices.first { it.upload == send }
+                            }
+                        }, label = { Text(if (send) "На ПК" else "С ПК") })
+                    }
+                }
+            }
+        }
+        if (!microphone) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                choices.filter { note != null || it.upload == selected.upload }.forEach { option ->
+                    FilterChip(selected = selected == option, onClick = {
+                        if (selected != option) { source = null; kind = option }
+                    }, label = { Text(when (option) {
+                        Exchange.NOTE -> "Текст"
+                        Exchange.AUDIO -> "Запись"
+                        Exchange.SEND_WORDS, Exchange.GET_WORDS -> "Словарь"
+                        else -> "Сценарий"
+                    }) })
+                }
+            }
+        }
+        val desktop = if (microphone) "Микрофон" else when (selected) {
+            Exchange.NOTE -> "Заметки → Текст"
+            Exchange.AUDIO -> "Заметки → Запись"
+            Exchange.SEND_WORDS -> "Файлы → С телефона → Словарь"
+            Exchange.SEND_SCENARIO -> "Файлы → С телефона → Сценарий"
+            Exchange.GET_WORDS -> "Файлы → На телефон → Словарь"
+            else -> "Файлы → На телефон → Сценарий"
+        }
+        HorizontalDivider()
+        Text("На компьютере", style = MaterialTheme.typography.titleMedium)
+        Text("Откройте «Инструменты → Телефон → $desktop» и нажмите «Показать код».")
+        Text("Нужна общая домашняя сеть. Код действует пять минут для одного подключения.", style = MaterialTheme.typography.bodyMedium)
         if (selected == Exchange.NOTE && note != null) {
             Text("Будет отправлен сохранённый текст", style = MaterialTheme.typography.labelLarge)
             Text(note.text.ifBlank { note.raw }.take(200), maxLines = 4)
@@ -83,7 +120,7 @@ internal fun PcExchangePanel(model: MolviViewModel, state: UiState, note: Note?)
             }
         }
         OutlinedTextField(code, { code = it.take(100) }, singleLine = true,
-            label = { Text("Одноразовый код с ПК") },
+            label = { Text("Код с компьютера") },
             placeholder = { Text("192.168.1.2:порт/ключ") },
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -99,5 +136,6 @@ internal fun PcExchangePanel(model: MolviViewModel, state: UiState, note: Note?)
             code = ""
         }, enabled = code.isNotBlank() && (!selected.upload || source != null) && !state.recording,
             modifier = Modifier.fillMaxWidth()) { Text(selected.title) }
+        if (note == null && !microphone) Text("Для отправки текста или записи откройте заметку → «Передать на ПК».", style = MaterialTheme.typography.bodySmall)
     }
 }

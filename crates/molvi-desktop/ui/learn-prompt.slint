@@ -1,0 +1,24 @@
+import { SettingsAction, SettingsColors } from "settings-controls.slint";
+
+export component LearnPrompt inherits VerticalLayout {
+    in property <string> learn-from;
+    in property <string> learn-to;
+    in property <string> learn-app;
+    in property <int> learn-count;
+    callback learn(string);
+    callback dismiss();
+    spacing: 6px;
+    if root.learn-count > 1 : Text {
+        text: "Эта правка повторяется. Записей с такой заменой в том же приложении — " + root.learn-count + ".";
+        color: SettingsColors.accent; wrap: word-wrap;
+    }
+    Text { text: "Добавить в словарь «" + root.learn-from + "» → «" + root.learn-to + "»?"; color: SettingsColors.text; wrap: word-wrap; }
+    Text { text: "Словарь хранится отдельно от истории. При разрешённой передаче он может использоваться облачным ИИ."; color: SettingsColors.secondary; wrap: word-wrap; font-size: 12px; }
+    HorizontalLayout {
+        spacing: 8px;
+        SettingsAction { height: 36px; label: "Пропустить"; clicked => { root.dismiss(); } }
+        if root.learn-app != "" : SettingsAction { height: 36px; label: "Только здесь"; clicked => { root.learn(root.learn-app); } }
+        if root.learn-app != "" : Text { text: root.learn-app; color: SettingsColors.secondary; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+        SettingsAction { height: 36px; label: "Во всех приложениях"; clicked => { root.learn(""); } }
+    }
+}

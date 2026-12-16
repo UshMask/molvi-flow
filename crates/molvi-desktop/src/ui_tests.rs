@@ -181,9 +181,16 @@ fn headless_workflows() {
         assert_ne!(speech.get_speech_input(), speech.get_text());
     }
     speech.set_sample_index(2);
-    snapshot(&speech, "speech-sample", 660, 490);
+    snapshot(&speech, "speech-sample", 700, 520);
     speech.set_show_voice_options(true);
-    snapshot(&speech, "speech-options", 660, 490);
+    speech.set_piper(true);
+    speech.set_executable(r"C:\Piper\piper.exe".into());
+    speech.set_model(r"C:\Piper\voice.onnx".into());
+    assert_eq!(speech.get_voice_model(), speech.get_model());
+    snapshot(&speech, "speech-options", 700, 520);
+    speech.set_piper(false);
+    assert!(speech.get_voice_model().is_empty() && speech.get_voice_exe().is_empty());
+    assert!(!speech.get_model().is_empty());
     speech.set_sample_index(0);
     assert_eq!(speech.get_speech_input(), "Черновик");
     let capsule = IslandWindow::new().unwrap();
@@ -315,14 +322,40 @@ fn headless_workflows() {
     apply_settings_to_ui(&ui, &Settings::default());
     let text =
         "В четверг обсудим первую версию приложения и отправим коллегам заметки после встречи.";
-    ui.set_home_shortcut("Удерживайте Right Alt".into());
+    ui.set_home_shortcut("Удерживайте".into());
+    ui.set_home_key("Правый Alt".into());
+    ui.set_home_location("На компьютере".into());
     ui.set_home_scenario("Личная диктовка".into());
     ui.set_home_route("GigaAM v4 CTC · локально → вставка".into());
     ui.set_last_text(text.into());
     ui.set_last_status("Ввод отправлен".into());
     assert_eq!(ui.get_active_tab(), 9);
+    ui.set_last_time("14:32".into());
+    ui.set_last_text("Завтра покажу друзьям, как работает Molvi Flow.".into());
     snapshot(&ui, "home", 936, 672);
+    check_home_navigation(&ui);
+    ui.set_last_text("".into());
+    snapshot(&ui, "empty", 820, 620);
+    ui.set_last_text([text; 14].join(" ").into());
+    snapshot(&ui, "long", 820, 620);
+    ui.set_last_text(text.into());
+    ui.set_home_activity("Идёт запись".into());
+    ui.set_home_capturing(true);
+    ui.set_home_level(0.7);
+    snapshot(&ui, "recording", 820, 620);
+    ui.set_home_capturing(false);
+    ui.set_home_activity("".into());
+    ui.set_editing_result(true);
+    ui.set_result_draft(text.into());
+    snapshot(&ui, "edit-result", 820, 620);
+    ui.set_editing_result(false);
     for (index, screen) in [
+        (10, "tools"),
+        (11, "preferences"),
+        (12, "phone"),
+        (13, "rewind"),
+        (14, "processing"),
+        (15, "application"),
         (4, "vocabulary"),
         (5, "appearance"),
         (7, "network"),
@@ -331,8 +364,50 @@ fn headless_workflows() {
         ui.set_active_tab(index);
         snapshot(&ui, screen, 936, 672);
     }
+    ui.set_active_tab(10);
+    snapshot(&ui, "tools-small", 820, 620);
+    ui.set_active_tab(11);
+    ui.set_use_local_engine(true);
+    ui.set_local_asr_model(1);
+    ui.set_ai_polish_enabled(false);
+    snapshot(&ui, "preferences-local", 820, 620);
+    apply_settings_to_ui(&ui, &Settings::default());
+    ui.set_active_tab(12);
+    ui.set_phone_address("192.168.1.10".into());
+    ui.set_phone_kind(6);
+    snapshot(&ui, "phone-mic", 936, 672);
+    ui.set_phone_running(true);
+    ui.set_phone_code("192.168.1.10:54321/0123456789abcdef0123456789abcdef".into());
+    ui.set_phone_status("Введите код на телефоне. Доступ на один обмен, до 5 минут.".into());
+    snapshot(&ui, "phone-code", 820, 620);
+    ui.set_phone_running(false);
+    ui.set_phone_code("".into());
+    ui.set_phone_status("".into());
+    ui.set_phone_kind(4);
+    snapshot(&ui, "phone-files", 820, 620);
+    ui.set_phone_kind(0);
+    ui.set_phone_received(text.into());
+    snapshot(&ui, "phone-note", 820, 620);
+    ui.set_phone_received("".into());
     check_dictionary_and_scenarios(&ui);
+    check_linked_corrections();
+    ui.set_active_tab(1);
+    ui.set_local_asr_model(1);
+    ui.set_use_local_engine(true);
+    snapshot(&ui, "recognition-local", 936, 672);
+    ui.set_use_local_engine(false);
+    snapshot(&ui, "recognition-service", 820, 620);
+    ui.set_use_local_engine(true);
+    ui.set_advanced_asr(true);
+    ui.set_ctc_beam(true);
+    ui.set_kenlm_enabled(true);
+    ui.set_rnnoise_enabled(true);
+    snapshot(&ui, "recognition-kenlm", 820, 620);
+    ui.set_kenlm_enabled(false);
+    ui.set_rnnoise_enabled(false);
+    ui.set_ctc_beam(false);
     ui.set_active_tab(2);
+    ui.set_translate_options(true);
     snapshot(&ui, "translation-cloud", 936, 672);
     ui.set_translation_backend(1);
     snapshot(&ui, "translation-server", 820, 620);
@@ -354,6 +429,9 @@ fn headless_workflows() {
     ui.set_active_tab(0);
     snapshot(&ui, "settings", 936, 672);
     ui.set_active_tab(3);
+    ui.set_ai_polish_enabled(false);
+    snapshot(&ui, "editing-simple", 820, 620);
+    ui.set_edit_options(true);
     snapshot(&ui, "edit-cloud", 936, 672);
     ui.set_edit_backend(1);
     snapshot(&ui, "edit-server", 820, 620);
@@ -395,15 +473,44 @@ fn headless_workflows() {
         target_app: "Редактор".into(),
         ..Default::default()
     };
-    history.set_records(ModelRc::new(VecModel::from(vec![row.clone()])));
+    let mut list = vec![row.clone()];
+    for (time, app, message) in [
+        ("10:15", "Заметки", "Заказать бумагу для принтера"),
+        ("09:58", "Telegram", "Я буду через десять минут."),
+        ("09:34", "Браузер", "Как синхронизировать заметки?"),
+        ("08:53", "Редактор", "Список задач на следующую неделю"),
+    ] {
+        list.push(HistoryRecord {
+            id: (list.len() + 1).to_string().into(),
+            timestamp: format!("12 декабря · {time}").into(),
+            target_app: app.into(),
+            raw_text: message.into(),
+            final_text: message.into(),
+            favorite: time == "09:58",
+            ..row.clone()
+        });
+    }
+    history.set_records(ModelRc::new(VecModel::from(list)));
     history.invoke_select_record(row);
+    snapshot(&history, "history-main", 940, 592);
+    history.set_history_enabled(false);
+    snapshot(&history, "history-disabled", 940, 592);
+    history.set_history_enabled(true);
     history.set_learn_from("молви флоу".into());
     history.set_learn_to("MolviFlow".into());
     history.set_learn_app("Редактор".into());
     snapshot(&history, "history", 940, 592);
     let captions = CaptionsWindow::new().unwrap();
     captions.set_transcript(text.into());
-    captions.set_meeting(true);
+    captions.set_running(true);
+    captions.set_status("Локальное распознавание".into());
+    captions.invoke_select_mode(true);
+    assert!(!captions.get_meeting());
+    assert_eq!(captions.get_transcript(), text);
+    snapshot(&captions, "captions-live", 740, 322);
+    captions.set_running(false);
+    captions.invoke_select_mode(true);
+    assert!(captions.get_meeting() && captions.get_transcript().is_empty());
     captions.set_auto_speakers(true);
     snapshot(&captions, "speakers", 740, 600);
     captions.set_selected_voice(1);
@@ -413,11 +520,24 @@ fn headless_workflows() {
         "Решение".into(),
         "Задача".into(),
     ])));
-    captions.set_lines(ModelRc::new(VecModel::from(vec![format!(
-        "00:04   Голос 1   {text}"
-    )
-    .into()])));
+    captions.set_lines(ModelRc::new(VecModel::from(vec![
+        format!("00:04   Голос 1   {text}").into(),
+        "00:18   Мария   Пришлю список вопросов до обеда.".into(),
+        "00:36   Голос 1   Договорились. Начинаем в десять.".into(),
+    ])));
+    captions.set_selected(0);
+    captions.set_quote(text.into());
+    captions.set_speaker("Антон".into());
+    captions.set_mark(2);
     snapshot(&captions, "meeting", 740, 600);
+    captions.set_exporting(true);
+    captions.invoke_select_mode(false);
+    assert!(captions.get_meeting());
+    captions.set_exporting(false);
+    captions.invoke_select_mode(false);
+    assert!(!captions.get_meeting());
+    assert_eq!(slint::Model::row_count(&captions.get_lines()), 3);
+    snapshot(&captions, "captions", 740, 322);
     let hud = HudWindow::new().unwrap();
     hud.set_motion(false);
     hud.set_has_result(true);
@@ -429,6 +549,69 @@ fn headless_workflows() {
     context.set_collect_app(true);
     context.set_profiles(ModelRc::new(VecModel::from(vec!["Новый профиль".into()])));
     snapshot(&context, "context", 660, 650);
+}
+
+fn check_home_navigation(ui: &SettingsWindow) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let clicked = Rc::new(std::cell::Cell::new(false));
+    let seen = clicked.clone();
+    ui.on_home_toggle(move || seen.set(true));
+    ui.show().unwrap();
+    let click = |x, y| {
+        let w = ui.window();
+        let position = slint::LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        w.take_snapshot().unwrap();
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    click(580., 220.);
+    assert!(clicked.replace(false));
+    ui.set_home_working(true);
+    click(580., 220.);
+    assert!(!clicked.get());
+    ui.set_home_working(false);
+    click(90., 280.);
+    assert_eq!(ui.get_active_tab(), 10);
+    click(400., 112.);
+    assert_eq!(ui.get_active_tab(), 12);
+    assert_eq!(ui.get_phone_kind(), 6);
+    click(800., 100.);
+    assert_eq!(ui.get_phone_kind(), 2);
+    click(755., 153.);
+    assert_eq!(ui.get_phone_kind(), 4);
+    click(755., 200.);
+    assert_eq!(ui.get_phone_kind(), 5);
+    ui.set_phone_running(true);
+    click(580., 100.);
+    assert_eq!(ui.get_phone_kind(), 5);
+    ui.set_phone_running(false);
+    click(580., 100.);
+    assert_eq!(ui.get_phone_kind(), 0);
+    click(755., 153.);
+    assert_eq!(ui.get_phone_kind(), 1);
+    click(370., 100.);
+    assert_eq!(ui.get_phone_kind(), 6);
+    ui.on_allow_leave(|| false);
+    click(90., 118.);
+    assert_eq!(ui.get_active_tab(), 12);
+    ui.on_allow_leave(|| true);
+    click(90., 630.);
+    assert_eq!(ui.get_active_tab(), 11);
+    click(400., 384.);
+    assert_eq!(ui.get_active_tab(), 15);
+    click(400., 267.);
+    assert_eq!(ui.get_active_tab(), 7);
+    click(812., 42.);
+    assert_eq!(ui.get_active_tab(), 15);
+    click(812., 42.);
+    assert_eq!(ui.get_active_tab(), 11);
+    click(400., 112.);
+    assert_eq!(ui.get_active_tab(), 0);
+    click(90., 118.);
+    assert_eq!(ui.get_active_tab(), 9);
+    ui.hide().unwrap();
 }
 
 fn check_dictionary_and_scenarios(ui: &SettingsWindow) {
@@ -450,7 +633,106 @@ fn check_dictionary_and_scenarios(ui: &SettingsWindow) {
     assert_eq!(dict.get_names().row_count(), 1);
     dict.invoke_select_entry(0);
     assert_eq!(dict.get_replacement(), "Molvi Flow");
-    snapshot(&dict, "dictionary", 640, 610);
+    dict.set_query("".into());
+    dict.invoke_query_changed();
+    dict.set_page(1);
+    dict.set_sample("Проект Fanbaza, Fanbaza".into());
+    dict.invoke_collect_terms(false);
+    assert_eq!(
+        dict.get_suggestions().row_data(0).unwrap().spelling,
+        "Fanbaza"
+    );
+    assert_eq!(store.dictionary_entries().unwrap().len(), 1);
+    snapshot(&dict, "dictionary-sample", 900, 610);
+    dict.invoke_add_terms();
+    assert_eq!(store.dictionary_entries().unwrap().len(), 2);
+    for text in [
+        "GitLab OrcaSlicer DirectML",
+        "OrcaSlicer GitLab DirectML",
+        "GitLab GitLab",
+    ] {
+        store
+            .insert_entry(text, text, "RU", "editor.exe", 1.)
+            .unwrap();
+    }
+    dict.invoke_collect_terms(true);
+    assert_eq!(dict.get_suggestions().row_count(), 3);
+    assert_eq!(dict.get_chosen_count(), 0);
+    dict.invoke_choose_term(0, true);
+    dict.invoke_choose_term(2, true);
+    assert_eq!(dict.get_chosen_count(), 2);
+    let list = dict.get_suggestions();
+    let mut entry = list.row_data(0).unwrap();
+    assert_eq!(entry.occurrences, 3);
+    entry.heard = "гит лаб".into();
+    list.set_row_data(0, entry);
+    snapshot(&dict, "dictionary-suggestions", 900, 610);
+    dict.invoke_select_all_terms(false);
+    assert_eq!(dict.get_chosen_count(), 0);
+    dict.set_page(0);
+    dict.set_bulk("гит хаб => GitHub".into());
+    dict.invoke_query_changed();
+    assert_eq!(dict.get_names().row_count(), 3);
+    dict.set_query("FLOW".into());
+    dict.invoke_query_changed();
+    assert_eq!(dict.get_names().row_count(), 1);
+    dict.set_application("editor.exe".into());
+    dict.set_language("ru".into());
+    dict.invoke_save_entry();
+    dict.set_language_filter("RU".into());
+    dict.set_app_filter("Editor".into());
+    dict.invoke_query_changed();
+    assert_eq!(dict.get_names().row_count(), 1);
+    assert_eq!(dict.get_replacement(), "Molvi Flow");
+    dict.invoke_clear_filters();
+    dict.invoke_query_changed();
+    snapshot(&dict, "dictionary", 900, 610);
+    dict.set_query("github".into());
+    dict.invoke_query_changed();
+    assert_eq!(dict.get_kind(), "bulk");
+    dict.invoke_delete_entry();
+    assert_eq!(store.dictionary_entries().unwrap().len(), 2);
+    // A query must never leave the old row in the editor when there are no results.
+    dict.set_query("нет совпадений".into());
+    dict.invoke_query_changed();
+    assert_eq!(dict.get_selected(), -1);
+    assert_eq!(dict.get_source(), "");
+    assert!(!dict.get_dirty());
+    dict.invoke_clear_filters();
+    dict.invoke_query_changed();
+    dict.invoke_new_entry();
+    dict.set_kind("word".into());
+    dict.set_source("Slint".into());
+    dict.invoke_save_entry();
+    assert_eq!(dict.get_replacement(), "Slint");
+    assert!(!dict.get_dirty());
+    dict.invoke_delete_entry();
+    assert_eq!(store.dictionary_entries().unwrap().len(), 2);
+    dict.invoke_choose_term(0, true);
+    dict.invoke_add_terms();
+    assert_eq!(dict.get_suggestions().row_count(), 2);
+    assert!(store
+        .dictionary_vocabulary("browser", "ru")
+        .unwrap()
+        .contains("гит лаб => GitLab"));
+    dict.invoke_choose_term(0, true);
+    store.delete_all().unwrap();
+    dict.invoke_add_terms();
+    assert_eq!(store.dictionary_entries().unwrap().len(), 3);
+    let trials = HistoryWindow::new().unwrap();
+    history::connect(
+        &trials,
+        store.clone(),
+        Arc::new(Mutex::new(Settings {
+            history_enabled: true,
+            use_local_engine: true,
+            ..Default::default()
+        })),
+    );
+    trials.invoke_start_trial(true);
+    assert!(trials.get_collecting());
+    trials.invoke_start_trial(false);
+    assert!(!trials.get_collecting());
 
     let scenarios = ScenariosWindow::new().unwrap();
     let state = Arc::new(Mutex::new(Settings::default()));
@@ -458,14 +740,120 @@ fn check_dictionary_and_scenarios(ui: &SettingsWindow) {
     ui.invoke_open_scenarios();
     let builtins = scenarios.get_names().row_count();
     assert!(builtins > 0);
-    snapshot(&scenarios, "scenarios", 640, 544);
+    scenarios.invoke_choose(2);
+    assert!(scenarios.get_builtin() && scenarios.get_polish());
+    snapshot(&scenarios, "scenarios", 850, 558);
     scenarios.set_scenario_name("Тест офлайн".into());
     scenarios.invoke_save(true);
     assert_eq!(scenarios.get_names().row_count(), builtins + 1);
+    assert!(!scenarios.get_builtin());
     scenarios.invoke_apply();
     assert!(Settings::load(&store).active_scenario.starts_with("user-"));
+    assert_eq!(
+        scenarios.get_active_id(),
+        Settings::load(&store).active_scenario
+    );
+    scenarios.invoke_delete();
+    assert_eq!(store.scenarios().unwrap().len(), builtins + 1);
     scenarios.invoke_use_settings();
     assert!(Settings::load(&store).active_scenario.is_empty());
+}
+
+fn check_linked_corrections() {
+    let store = Arc::new(HistoryStore::open_in_memory().unwrap());
+    let state = Arc::new(Mutex::new(Settings::default()));
+    let ui = SettingsWindow::new().unwrap();
+    let history = HistoryWindow::new().unwrap();
+    history::connect(&history, store.clone(), state.clone());
+    recovery::connect_editor(&ui, &history, state.clone(), store.clone());
+    ui.set_active_tab(9);
+    ui.set_home_location("На компьютере".into());
+    ui.set_home_key("Правый Alt".into());
+    ui.set_home_shortcut("Удерживайте".into());
+    let original = "Открой программу Малвифлоу и начни диктовку.";
+    let edited = "Открой программу Molvi Flow и начни диктовку.";
+    let add = || {
+        store
+            .insert_entry(original, original, "RU", "editor.exe", 2.)
+            .unwrap()
+    };
+    let older = add();
+    let current = add();
+    let begin = |id| {
+        recovery::remember_linked(
+            id,
+            original,
+            "Готово",
+            recovery::Delivery::Complete,
+            "editor.exe",
+            false,
+        );
+        ui.set_last_text(original.into());
+        ui.invoke_edit_result();
+        ui.set_result_draft(edited.into());
+    };
+    begin(Some(current));
+    assert!(ui.get_update_history());
+    snapshot(&ui, "correct-home", 936, 672);
+    ui.invoke_save_result();
+    assert_eq!(
+        store.history_entry(older).unwrap().unwrap().final_text,
+        original
+    );
+    let saved = store.history_entry(current).unwrap().unwrap();
+    assert_eq!(saved.final_text, edited);
+    assert_eq!(saved.raw_text, original);
+    assert_eq!(ui.get_learn_from(), "Малвифлоу");
+    assert_eq!(ui.get_learn_to(), "Molvi Flow");
+    assert!(store.dictionary_entries().unwrap().is_empty());
+    ui.set_last_can_restore(true);
+    snapshot(&ui, "remember-home", 936, 672);
+    ui.invoke_learn("editor.exe".into());
+    assert_eq!(
+        store.dictionary_vocabulary("editor.exe", "ru").unwrap(),
+        "Малвифлоу => Molvi Flow"
+    );
+    assert!(store
+        .dictionary_vocabulary("other.exe", "ru")
+        .unwrap()
+        .is_empty());
+    history.invoke_select_record(history::record(saved));
+    history.set_draft(original.into());
+    history.invoke_save_edit();
+    ui.invoke_edit_result();
+    assert!(!ui.get_editing_result()); // stale on-screen text cannot be edited
+    ui.set_last_text(original.into());
+    ui.invoke_edit_result();
+    assert!(ui.get_editing_result() && ui.get_can_update_history());
+    ui.set_update_history(false);
+    ui.set_result_draft(edited.into());
+    ui.invoke_save_result();
+    assert_eq!(
+        store.history_entry(current).unwrap().unwrap().final_text,
+        original
+    );
+    assert!(ui.get_learn_from().is_empty());
+    begin(Some(current));
+    store.delete_entry(current).unwrap();
+    ui.invoke_save_result();
+    assert!(ui.get_editing_result() && !ui.get_can_update_history());
+    ui.invoke_save_result();
+    assert_eq!(ui.get_last_text(), edited);
+    begin(Some(older));
+    recovery::remember("Новая фраза", "", recovery::Delivery::Complete, "", false);
+    ui.invoke_save_result();
+    assert!(ui.get_editing_result());
+    assert_eq!(
+        store.history_entry(older).unwrap().unwrap().final_text,
+        original
+    );
+    state.lock().unwrap().history_enabled = false;
+    begin(None);
+    assert!(!ui.get_can_update_history());
+    ui.invoke_save_result();
+    assert_eq!(store.history_count().unwrap(), 1);
+    assert!(ui.get_learn_from().is_empty());
+    recovery::clear();
 }
 
 fn check_wizard_workflow() {
@@ -496,7 +884,10 @@ fn check_wizard_workflow() {
         win.dispatch_event(WindowEvent::PointerPressed { position, button });
         win.dispatch_event(WindowEvent::PointerReleased { position, button });
     };
-    snapshot(&ui, "quick-mic", 850, 600);
+    assert_eq!(ui.get_quick_step(), 1);
+    assert!(!ui.get_options_open() && !ui.get_denoise());
+    assert_eq!(ui.get_shortcut(), "Right Alt");
+    snapshot(&ui, "quick-model", 850, 600);
     click(752., 51.);
     assert!(ui.get_examples_open());
     for i in 0..=2 {
@@ -527,22 +918,40 @@ fn check_wizard_workflow() {
     assert!(ui.get_trial_text().is_empty() && !ui.get_is_testing_mic());
     click(752., 51.);
     assert!(!ui.get_examples_open());
-    assert_eq!(ui.get_quick_step(), 0);
-    ui.set_mic_device("USB Microphone".into());
-    ui.set_mic_status(
-        "Нет сигнала. Проверьте кнопку отключения звука и устройство ввода в Windows.".into(),
-    );
-    ui.set_shortcut("F8".into());
-    ui.set_keep_history(false);
-    snapshot(&ui, "quick-quiet", 850, 600);
-    click(752., 550.);
     assert_eq!(ui.get_quick_step(), 1);
-    snapshot(&ui, "quick-model", 850, 600);
+    let weak = ui.as_weak();
+    ui.on_choose_shortcut(move |key| weak.unwrap().set_shortcut(key));
+    click(740., 257.);
+    assert!(ui.get_options_open());
+    click(748., 310.);
+    click(282., 307.);
+    click(401., 307.);
+    snapshot(&ui, "quick-custom", 850, 600);
+    click(708., 351.);
+    assert_eq!(ui.get_shortcut(), "Ctrl+Shift+F9");
+    click(485., 310.);
+    assert_eq!(ui.get_shortcut(), "F8");
+    click(698., 355.);
+    click(709., 398.);
+    assert_eq!(ui.get_activation(), 1);
+    assert!(ui.get_clipboard_only());
+    click(281., 436.);
+    assert!(ui.get_denoise());
+    click(266., 511.);
+    assert!(!ui.get_keep_history());
+    // Render settled controls for the user guide, after switching the two checkboxes.
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    slint::platform::update_timers_and_animations();
+    snapshot(&ui, "quick-mic", 850, 600);
+    ui.set_options_open(false);
     ui.set_model_retry(true);
     ui.set_local_model_status("Загрузка не удалась. Проверьте подключение и свободное место или выберите файлы на компьютере.".into());
     snapshot(&ui, "quick-retry", 850, 600);
+    ui.set_options_open(true);
+    snapshot(&ui, "quick-retry-options", 850, 600);
     ui.set_model_retry(false);
     ui.set_model_busy(true);
+    ui.set_options_open(true);
     ui.set_model_progress(0.5);
     ui.set_model_cancelable(true);
     ui.set_local_model_status("Загрузка модели…".into());
@@ -568,7 +977,14 @@ fn check_wizard_workflow() {
     assert!(opened.get() && !onboarding::is_first_run(&store));
     assert_eq!(panel.get_active_tab(), 1);
     assert!(!panel.get_history_enabled());
+    assert!(panel.get_rnnoise_enabled());
     assert_eq!(panel.get_selected_hotkey(), "F8");
+    assert_eq!(panel.get_hotkey_activation(), 1);
+    assert_eq!(panel.get_output_mode(), 1);
+    assert_eq!(
+        hotkey::HotkeyConfig::settings(&Settings::load(&store)).mode,
+        hotkey::DictationMode::Toggle
+    );
     assert_eq!(panel.get_local_asr_model(), ui.get_model_index());
     opened.set(false);
     let settings = Settings::load(&store);
@@ -581,6 +997,7 @@ fn check_wizard_workflow() {
     wizard::prepare_quick_wizard(&ui, &settings, false, None);
     assert!(ui.get_trial_status().is_empty() && ui.get_trial_text().is_empty());
     assert_eq!(ui.get_quick_step(), 1);
+    assert!(ui.get_denoise() && !ui.get_options_open());
     ui.set_quick_available(true);
     ui.set_quick_setup(true);
     ui.set_quick_step(2);
@@ -592,13 +1009,43 @@ fn check_wizard_workflow() {
     click(752., 550.);
     assert_eq!(ui.get_quick_step(), 2);
     ui.set_first_setup(true);
+    ui.invoke_start_quick_setup();
+    assert_eq!(ui.get_quick_step(), 2);
+    assert!(!ui.get_is_testing_mic() && !ui.get_options_open());
     snapshot(&ui, "quick-trial", 850, 600);
-    ui.set_trial_status("Фраза распознана".into());
+    click(336., 553.);
+    assert_eq!(ui.get_quick_step(), 1);
+    assert!(ui.get_options_open());
+    click(752., 550.);
+    assert_eq!(ui.get_quick_step(), 2);
+    ui.set_trial_status("Нет сигнала. Проверьте микрофон и повторите запись.".into());
+    ui.set_mic_device("USB Microphone".into());
+    snapshot(&ui, "quick-quiet", 850, 600);
+    ui.set_trial_busy(true);
+    wizard::finish_quick(&ui, &panel, &store, false, unexpected, &open);
+    assert_eq!(ui.get_quick_step(), 2);
+    ui.set_trial_busy(false);
     let trial = crate::microphone_test::TRIAL_PHRASE;
     assert_eq!(ui.get_trial_reference(), trial);
     ui.set_trial_status(crate::microphone_test::trial_feedback(trial).into());
     ui.set_trial_text(format!("{trial}.").into());
     snapshot(&ui, "quick-success", 850, 600);
+    let fresh = HistoryStore::open_in_memory().unwrap();
+    wizard::finish_quick(
+        &ui,
+        &panel,
+        &fresh,
+        false,
+        |saved| {
+            assert_eq!(saved.selected_hotkey, "F8");
+            assert!(!saved.is_ptt_mode && !saved.hotkey_hold_or_toggle);
+            assert_eq!(saved.output_mode, molvi_core::OutputMode::ClipboardOnly);
+            assert!(!saved.history_enabled && saved.rnnoise_enabled);
+        },
+        &open,
+    );
+    assert!(!onboarding::is_first_run(&fresh));
+    assert_eq!(fresh.history_count().unwrap(), 0);
     ui.set_first_setup(false);
     ui.show().unwrap();
     wizard::finish_quick(&ui, &panel, &store, false, unexpected, &open);
@@ -606,6 +1053,11 @@ fn check_wizard_workflow() {
     assert_eq!(Settings::load(&store), settings);
     ui.set_quick_setup(false);
     ui.set_use_local_engine(true);
+    ui.set_current_step(1);
+    snapshot(&ui, "advanced-presets", 850, 600);
+    ui.set_advanced_setup(true);
+    snapshot(&ui, "advanced-options", 850, 600);
+    ui.set_advanced_setup(false);
     ui.set_current_step(3);
     snapshot(&ui, "advanced-engine", 850, 600);
 }
@@ -634,7 +1086,7 @@ async fn offline_first_dictation() -> anyhow::Result<()> {
     let model = LocalAsrModel::GigaAmV4;
     let engine = LocalEngine::new()?.for_model(model);
     assert!(!engine.is_installed());
-    onboarding::apply_quick_setup(&store, model, "F8", false)?;
+    onboarding::apply_quick_setup(&store, model, "F8", false, false, Default::default())?;
     let prefs = Settings::load(&store);
     assert_eq!(
         prefs.resolve_stt_engine(false, true),
@@ -669,6 +1121,58 @@ async fn offline_first_dictation() -> anyhow::Result<()> {
     assert_eq!(dictation.raw, trial);
     assert_eq!(dictation.stt_provider, model.label());
     assert!(!dictation.text.trim().is_empty());
+    // The main-window button must bypass clipboard and injection even in paste mode.
+    let home = application::ApplicationCoordinator {
+        history: Arc::new(HistoryStore::open_in_memory()?),
+        local: Arc::new(Some(engine.clone())),
+    };
+    let home_session = SessionCoordinator::default();
+    let home_ticket = home_session
+        .begin(Settings {
+            history_enabled: true,
+            ..prefs.clone()
+        })
+        .unwrap();
+    assert!(home_ticket.transition(SessionState::Stopping));
+    let context = context::ActiveAppContext {
+        process_name: "Molvi Flow".into(),
+        category: context::AppCategory::General,
+        snapshot: None,
+    };
+    let result = home
+        .complete_audio(&home_ticket, samples.clone(), "RU", &context, None)
+        .await
+        .unwrap();
+    assert!(result.success);
+    assert_eq!(result.message, dictation.text);
+    let list = home.history.get_recent(2)?;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].output_outcome, "В Molvi Flow");
+    store.trial_start(true);
+    let g = store.trial_generation().unwrap();
+    let id = store.insert_entry(&trial, &trial, "RU", "test", 1.)?;
+    store.trial_store(g, id, Arc::from(samples.as_slice()));
+    assert_eq!(store.trial_mark(id), Some(true));
+    let mut trial_settings = prefs.clone();
+    trial_settings.history_enabled = true;
+    if let Ok(path) = std::env::var("MOLVI_KENLM") {
+        trial_settings.kenlm_path = path;
+        trial_settings.kenlm_enabled = true;
+        trial_settings.ctc_beam = true;
+        trial_settings.rnnoise_enabled = true;
+        let result =
+            coordinator::local_transcribe(Some(engine.clone()), samples.clone(), &trial_settings)
+                .await?;
+        assert!(!result.trim().is_empty());
+    }
+    let report = history::compare_trials(&store, &trial_settings, g)?;
+    assert!(report.contains("INT8 0/") && report.contains("INT8 + поиск"));
+    if trial_settings.kenlm_enabled {
+        assert!(report.contains("KenLM") && report.contains("RNNoise"));
+        println!("{report}");
+    }
+    store.trial_start(false);
+    store.delete_entry(id)?;
     println!("Trial: {trial}\nDictation: {}", dictation.text);
     // Exercise both initialization failure (no path) and a file lost between
     // enabling the button and actual inference. No desktop output in this test.

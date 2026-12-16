@@ -1,7 +1,18 @@
 //! Molviflow Core Library
 //! Cross-platform speech-to-text, translation, and text-processing pipeline.
 
+pub mod accuracy;
 pub mod audio;
+#[cfg(feature = "local-ai")]
+mod beam;
+#[cfg(feature = "local-ai")]
+pub mod speech_quality;
+#[derive(Clone, Copy, Default)]
+pub struct FinalOptions<'a> {
+    pub terms: Option<&'a str>,
+    pub kenlm: Option<&'a str>,
+    pub denoise: bool,
+}
 pub mod capture;
 pub mod clipboard;
 pub mod code_protection;

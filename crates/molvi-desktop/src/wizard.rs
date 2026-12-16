@@ -56,7 +56,10 @@ pub(super) fn connect(
         move || {
             if let Some(ui) = weak.upgrade() {
                 let current = state.lock().unwrap();
-                if ui.get_first_setup() && ui.get_shortcut().as_str() != current.selected_hotkey {
+                if ui.get_first_setup() {
+                    let options = onboarding::QuickOptions::from_settings(&current);
+                    ui.set_activation(options.activation);
+                    ui.set_clipboard_only(options.clipboard_only);
                     hotkeys.apply_config(HotkeyConfig::settings(&current));
                     ui.set_shortcut(current.selected_hotkey.clone().into());
                 }
@@ -76,13 +79,21 @@ pub(super) fn connect(
                 return;
             }
             let mut preview = state.lock().unwrap().clone();
+            if matches!(key.as_str(), "Space" | "Enter") {
+                ui.set_mic_status(
+                    "Для пробела или Enter добавьте модификатор, например Ctrl.".into(),
+                );
+                return;
+            }
             if let Err(error) =
                 molvi_core::key_chord::validate_bindings(&key, &preview.selected_text_hotkey)
             {
                 ui.set_mic_status(error.to_string().into());
                 return;
             }
+            ui.set_mic_status("".into());
             preview.selected_hotkey = key.to_string();
+            quick_options(&ui).apply(&mut preview);
             hotkeys.apply_config(HotkeyConfig::settings(&preview));
             ui.set_shortcut(key);
         }
@@ -215,7 +226,8 @@ pub(super) fn connect(
                     return;
                 };
                 if wizard.get_is_testing_mic() {
-                    let settings = settings_state.lock().unwrap().clone();
+                    let mut settings = settings_state.lock().unwrap().clone();
+                    settings.rnnoise_enabled = wizard.get_denoise();
                     let model = LocalAsrModel::from_index(wizard.get_model_index().into());
                     mic_test.stop_trial(
                         local_engine.as_ref().as_ref().map(|e| e.for_model(model)),
@@ -420,6 +432,13 @@ pub(super) fn connect(
                         w.set_model_busy(s.get_local_model_downloading());
                         w.set_model_progress(s.get_local_model_progress());
                         w.set_local_model_ready(s.get_local_model_ready());
+                        if w.get_quick_setup()
+                            && !w.get_local_model_ready()
+                            && !w.get_is_testing_mic()
+                            && !w.get_trial_busy()
+                        {
+                            w.set_quick_step(1);
+                        }
                         w.set_local_model_status(s.get_local_model_status());
                     }
                 }
@@ -466,6 +485,13 @@ fn load_profile(wizard_window: &WizardWindow, history_store: &HistoryStore) {
 }
 
 /// Only an explicit deferral may leave setup without a usable local model.
+fn quick_options(ui: &WizardWindow) -> onboarding::QuickOptions {
+    onboarding::QuickOptions {
+        activation: ui.get_activation(),
+        clipboard_only: ui.get_clipboard_only(),
+    }
+}
+
 /// Reopening the quick flow must never overwrite an existing profile.
 pub(super) fn finish_quick(
     wizard: &WizardWindow,
@@ -480,7 +506,10 @@ pub(super) fn finish_quick(
     } else {
         wizard.get_quick_step() == 2 && wizard.get_local_model_ready()
     };
-    if wizard.get_model_busy() || !allowed {
+    if wizard.get_trial_busy() || wizard.get_is_testing_mic() || wizard.get_model_busy() {
+        return;
+    }
+    if !allowed {
         wizard.set_quick_step(1);
         return;
     }
@@ -491,6 +520,8 @@ pub(super) fn finish_quick(
             model,
             &wizard.get_shortcut(),
             wizard.get_keep_history(),
+            wizard.get_denoise(),
+            quick_options(wizard),
         ) {
             wizard.set_trial_status(format!("Не удалось сохранить настройки: {err}").into());
             return;
@@ -501,7 +532,7 @@ pub(super) fn finish_quick(
     }
     let _ = wizard.hide();
     if defer_download {
-        settings.set_active_tab(1);
+        settings.invoke_navigate(1);
         settings.invoke_refresh_local_model();
         open_settings();
     }
@@ -539,13 +570,14 @@ pub(super) fn prepare_quick_wizard(
     wizard.set_example_fillers(true);
     wizard.set_example_terms(true);
     wizard.set_example_quotes(true);
-    wizard.set_quick_setup(local_available);
     wizard.set_quick_available(local_available);
-    wizard.set_quick_step(i32::from(!first && settings.use_local_engine && !ready));
+    wizard.invoke_start_quick_setup();
+    wizard.set_mic_status("".into());
     wizard.set_current_step(0);
     wizard.set_first_setup(first);
     wizard.set_mic_device("".into());
     wizard.set_keep_history(settings.history_enabled);
+    wizard.set_denoise(settings.rnnoise_enabled);
     wizard.set_history_label(if settings.retention_days == 0 {
         "Хранить историю диктовок без ограничения срока".into()
     } else {
@@ -559,7 +591,9 @@ pub(super) fn prepare_quick_wizard(
     wizard.set_model_languages(
         match model {
             LocalAsrModel::GigaAmV3 => "Русский",
-            LocalAsrModel::GigaAmV4 => "Русский и английский",
+            LocalAsrModel::GigaAmV4 | LocalAsrModel::V4Rnnt | LocalAsrModel::V4Fp32 => {
+                "Русский и английский"
+            }
             LocalAsrModel::MultilingualV2 => "21 язык",
         }
         .into(),
@@ -571,16 +605,9 @@ pub(super) fn prepare_quick_wizard(
     wizard.set_model_index(model.index() as i32);
     wizard.set_hud_shortcut(settings.selected_text_hotkey.clone().into());
     wizard.set_shortcut(settings.selected_hotkey.clone().into());
-    wizard.set_shortcut_hint(
-        if settings.hotkey_hold_or_toggle {
-            "Удерживайте сочетание во время записи или нажмите один раз для начала и ещё раз для остановки."
-        } else if settings.is_ptt_mode {
-            "Удерживайте клавишу во время диктовки и отпустите, чтобы закончить."
-        } else {
-            "Нажмите клавишу, произнесите фразу и нажмите её ещё раз."
-        }
-        .into(),
-    );
+    let options = onboarding::QuickOptions::from_settings(settings);
+    wizard.set_activation(options.activation);
+    wizard.set_clipboard_only(options.clipboard_only);
 }
 
 pub(super) fn quick_wizard_focused(wizard: &WizardWindow) -> bool {

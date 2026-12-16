@@ -123,7 +123,7 @@ impl MicrophoneTest {
             return;
         }
         if !ui.get_local_model_ready() {
-            ui.set_trial_status("Вернитесь на шаг «Модель» и скачайте GigaAM.".into());
+            ui.set_trial_status("Вернитесь к подготовке и установите модель.".into());
             return;
         }
         ui.set_trial_text("".into());
@@ -264,7 +264,7 @@ pub(super) async fn recognize_trial(
     );
     anyhow::ensure!(
         molvi_core::audio::has_audio_signal(&samples),
-        "Нет сигнала. Вернитесь к проверке микрофона."
+        "Нет сигнала. Проверьте микрофон и повторите запись."
     );
     let text = crate::coordinator::local_transcribe(engine, samples, settings).await?;
     anyhow::ensure!(
@@ -315,7 +315,14 @@ mod tests {
         let engine = LocalEngine::new()?.for_model(model);
         anyhow::ensure!(engine.is_installed());
         let store = molvi_core::HistoryStore::open_in_memory()?;
-        crate::onboarding::apply_quick_setup(&store, model, "F8", false)?;
+        crate::onboarding::apply_quick_setup(
+            &store,
+            model,
+            "F8",
+            false,
+            false,
+            Default::default(),
+        )?;
         let settings = Settings::load(&store);
 
         let capture = CaptureService::new(AudioLevelState::new())?;

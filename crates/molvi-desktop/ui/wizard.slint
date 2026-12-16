@@ -3,16 +3,28 @@ import { MicrophoneMeter } from "voice-feedback.slint";
 import { LayoutTextInput, LineEdit } from "editors.slint";
 import { Button, CheckBox, Palette } from "std-widgets.slint";
 import { ActionArea } from "action-area.slint";
-import { SettingsAction, SettingsColors } from "settings-controls.slint";
+import { SettingsAction, SettingsColors, SettingsCard } from "settings-controls.slint";
 export component WizardWindow inherits Window {
     in property <bool> motion: true;
     in-out property <bool> quick_setup: true;
     in-out property <bool> quick_available: true;
-    in-out property <int> quick_step: 0;
+    in-out property <int> quick_step: 1;
+    in-out property <bool> options_open;
+    private property <bool> skipped-preparation;
+    public function start-quick-setup() {
+        root.options-open = false;
+        root.skipped-preparation = root.local-model-ready;
+        root.quick-step = root.local-model-ready ? 2 : 1;
+        root.quick-setup = root.quick-available;
+    }
+    changed quick-step => {
+        if root.quick-step == 1 { root.skipped-preparation = false; }
+    }
     in-out property <bool> first_setup: true;
     in-out property <string> shortcut: "Right Alt";
     in-out property <string> hud_shortcut: "Alt + U";
-    in-out property <string> shortcut_hint: "Зажмите клавишу, скажите фразу и отпустите.";
+    in-out property <int> activation;
+    in-out property <bool> clipboard-only;
     in-out property <string> model_name: "GigaAM v4";
     in-out property <int> model_index: 1;
     in-out property <bool> model_busy: false;
@@ -47,6 +59,7 @@ export component WizardWindow inherits Window {
     in property <string> mic_device;
     in property <bool> model_retry;
     in property <string> model_languages;
+    in-out property <bool> denoise;
     in-out property <bool> keep_history: true;
     in property <string> history_label;
     callback cancel_model();
@@ -162,6 +175,7 @@ export component WizardWindow inherits Window {
         model_retry: root.model_retry;
         model_languages: root.model_languages;
         keep_history <=> root.keep_history;
+        denoise <=> root.denoise;
         history_label: root.history_label;
         finish_quick_setup(defer_download) => { root.finish_quick_setup(defer_download); }
         first_setup: root.first_setup;
@@ -180,8 +194,10 @@ export component WizardWindow inherits Window {
         quick_setup <=> root.quick_setup;
         quick_step <=> root.quick_step;
         shortcut: root.shortcut;
-        shortcut_hint: root.shortcut_hint;
-        toggle_mic_test() => { root.toggle_mic_test(); }
+        activation <=> root.activation;
+        clipboard-only <=> root.clipboard-only;
+        options_open <=> root.options_open;
+        skipped-preparation: root.skipped-preparation;
         toggle_trial() => { root.toggle_trial(); }
         trial_busy: root.trial_busy;
         trial_status: root.trial_status;
@@ -216,657 +232,101 @@ export component WizardWindow inherits Window {
                         font-weight: 800;
                     }
                     Text {
-                        text: "Мастер начальной настройки";
-                        color: #8c9ba8;
+                        text: "Расширенная настройка";
+                        color: #a1adb8;
                         font-size: 11px;
                     }
                 }
             }
 
-            Text { text: "Шаг " + (root.current_step + 1) + " из 8"; color: #8c9ba8; vertical-alignment: center; }
+            Text { text: "Шаг " + (root.current_step + 1 + (root.current-step > 1 || (root.current-step == 1 && root.advanced-setup) ? 1 : 0)) + " из 9"; color: #a1adb8; vertical-alignment: center; }
         }
 
         // Thin divider
         Rectangle {
             height: 1px;
-            background: #252f3f;
+            background: #363e46;
         }
 
         // ============================================================
-        // STEP 0: TEMPLATE PRESETS (4 BLOCKS IN A ROW)
-        // ============================================================
-        if root.current_step == 1 && !root.advanced_setup : VerticalLayout {
-            spacing: 12px;
-
-            VerticalLayout {
-                spacing: 3px;
-                Text {
-                    text: "Выберите ваш основной сценарий работы";
-                    color: #ffffff;
-                    font-size: 16px;
-                    font-weight: 700;
+        if root.current-step == 1 && !root.advanced-setup : VerticalLayout {
+            spacing: 12px; alignment: center;
+            Text { text: "Для чего вы будете диктовать?"; font-size: 24px; font-weight: 650; color: SettingsColors.text; }
+            Text { text: "На следующем шаге можно изменить любой пункт."; font-size: 14px; color: SettingsColors.secondary; }
+            for preset[i] in [
+                {name: "Диктовка", detail: "Убрать заминки, расставить знаки и вставить текст в активное поле."},
+                {name: "Перевод", detail: "Переводить диктовки и работать с выделенным текстом."},
+                {name: "Программирование", detail: "Сохранять написание кода и запоминать недавний звук компьютера."},
+                {name: "Свой сценарий", detail: "Начать с текущего набора и самостоятельно выбрать функции."}
+            ] : SettingsAction {
+                height: 66px; label: ""; selected: root.selected-preset == i;
+                accessible-label: preset.name + ". " + preset.detail;
+                HorizontalLayout {
+                    padding-left: 18px; padding-right: 18px; spacing: 12px;
+                    Text { text: preset.name; width: 184px; font-weight: 600; font-size: 16px;
+                        color: root.selected-preset == i ? SettingsColors.accent : SettingsColors.text; vertical-alignment: center; }
+                    Text { text: preset.detail; color: SettingsColors.secondary; font-size: 14px;
+                        horizontal-stretch: 1; wrap: word-wrap; vertical-alignment: center; }
+                    Text { width: 18px; text: root.selected-preset == i ? "✓" : ""; color: SettingsColors.accent; vertical-alignment: center; }
                 }
-                Text {
-                    text: "Выберите готовый шаблон или создайте собственный сценарий из независимых модулей на следующем шаге.";
-                    color: #8c9ba8;
-                    font-size: 12px;
+                clicked => {
+                    root.selected-preset = i;
+                    if i != 3 {
+                        root.comp-mic = true;
+                        root.comp-rewind = i == 2;
+                        root.comp-hud-text = i == 1;
+                        root.comp-clean-fillers = true;
+                        root.comp-punctuation = true;
+                        root.comp-translation = i == 1;
+                        root.comp-code-protect = i == 2;
+                        root.comp-autopaste = true;
+                        root.comp-clipboard = true;
+                        root.comp-popup-hud = true;
+                        root.comp-history = true;
+                    }
                 }
             }
-
+        }
+        if root.current-step == 1 && root.advanced-setup : VerticalLayout {
+            spacing: 14px; alignment: center;
+            Text { text: "Какие функции оставить?"; font-size: 24px; font-weight: 650; color: SettingsColors.text; }
+            Text { text: "Изменения вступят в силу после завершения настройки."; font-size: 14px; color: SettingsColors.secondary; }
             HorizontalLayout {
-                spacing: 10px;
-
-                // Card 0: Clean Dictation
-                ActionArea {
-                    width: (parent.width - 30px) / 4;
-                    clicked => {
-                        root.selected_preset = 0;
-                        root.comp_mic = true;
-                        root.comp_rewind = false;
-                        root.comp_hud_text = false;
-                        root.comp_clean_fillers = true;
-                        root.comp_punctuation = true;
-                        root.comp_translation = false;
-                        root.comp_code_protect = false;
-                        root.comp_autopaste = true;
-                        root.comp_clipboard = true;
-                        root.comp_popup_hud = true;
-                        root.comp_history = true;
+                spacing: 14px;
+                VerticalLayout {
+                    spacing: 12px;
+                    SettingsCard {
+                        Text { text: "Ввод"; color: SettingsColors.text; font-weight: 650; font-size: 16px; }
+                        CheckBox { text: "Диктовка с микрофона"; checked <=> root.comp-mic; toggled => { root.selected-preset = 3; } }
+                        CheckBox { text: "Действия с выделением · " + root.hud-shortcut; checked <=> root.comp-hud-text; toggled => { root.selected-preset = 3; } }
+                        CheckBox { text: "Запоминать звук компьютера · Alt + R"; checked <=> root.comp-rewind; toggled => { root.selected-preset = 3; } }
+                        if root.comp-rewind : Text { text: "Последние секунды звука хранятся в памяти."; color: SettingsColors.secondary; wrap: word-wrap; }
                     }
-                    Rectangle {
-                        border-radius: 10px;
-                        background: root.selected_preset == 0 ? #1a2433 : #181f2a;
-                        border-width: root.selected_preset == 0 ? 2px : 1px;
-                        border-color: root.selected_preset == 0 ? #20C75A : #2b3648;
-
-                        VerticalLayout {
-                            padding: 12px;
-                            spacing: 8px;
-
-                            HorizontalLayout {
-                                alignment: space-between;
-                                Text { text: "🎙️"; font-size: 20px; }
-                                Rectangle {
-                                    width: 76px;
-                                    height: 18px;
-                                    border-radius: 9px;
-                                    background: root.selected_preset == 0 ? #20C75A33 : #242e3d;
-                                    Text {
-                                        text: "Популярный";
-                                        color: root.selected_preset == 0 ? #20C75A : #8c9ba8;
-                                        font-size: 9px;
-                                        font-weight: 700;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-
-                            Text {
-                                text: "Чистая диктовка";
-                                color: #ffffff;
-                                font-size: 13.5px;
-                                font-weight: 700;
-                            }
-
-                            Text {
-                                text: "Точная речь в текст без паразитов. Автопунктуация и быстрая авто-вставка.";
-                                color: #9fb0c1;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                            }
-
-                            Rectangle { height: 1px; background: #2b3648; }
-
-                            VerticalLayout {
-                                spacing: 3px;
-                                Text { text: "• Автоудаление «э-э»"; color: #8c9ba8; font-size: 10.5px; }
-                                Text { text: "• Диктовка " + root.shortcut; color: #8c9ba8; font-size: 10.5px; }
-                                Text { text: "• Чистые знаки и числа"; color: #8c9ba8; font-size: 10.5px; }
-                            }
-                        }
+                    SettingsCard {
+                        Text { text: "Результат"; color: SettingsColors.text; font-weight: 650; font-size: 16px; }
+                        CheckBox { text: "Вставлять в активное окно"; checked <=> root.comp-autopaste; toggled => { root.selected-preset = 3; } }
+                        if root.comp-autopaste : CheckBox { text: "Оставлять копию в буфере"; checked <=> root.comp-clipboard; toggled => { root.selected-preset = 3; } }
+                        if !root.comp-autopaste : Text { text: "Текст останется в буфере обмена."; color: SettingsColors.secondary; }
+                        CheckBox { text: "Показывать черновик над островком"; checked <=> root.comp-popup-hud; toggled => { root.selected-preset = 3; } }
+                        CheckBox { text: "Сохранять историю на ПК"; checked <=> root.comp-history; toggled => { root.selected-preset = 3; } }
                     }
                 }
-
-                // Card 1: Fast Translator
-                ActionArea {
-                    width: (parent.width - 30px) / 4;
-                    clicked => {
-                        root.selected_preset = 1;
-                        root.comp_mic = true;
-                        root.comp_rewind = false;
-                        root.comp_hud_text = true;
-                        root.comp_clean_fillers = true;
-                        root.comp_punctuation = true;
-                        root.comp_translation = true;
-                        root.comp_code_protect = false;
-                        root.comp_autopaste = true;
-                        root.comp_clipboard = true;
-                        root.comp_popup_hud = true;
-                        root.comp_history = true;
+                SettingsCard {
+                    Text { text: "Обработка текста"; color: SettingsColors.text; font-weight: 650; font-size: 16px; }
+                    CheckBox { text: "Убирать слова-паразиты"; checked <=> root.comp-clean-fillers; toggled => { root.selected-preset = 3; } }
+                    CheckBox { text: "Исправлять пунктуацию и кавычки"; checked <=> root.comp-punctuation; toggled => { root.selected-preset = 3; } }
+                    CheckBox { text: "Сохранять написание кода"; checked <=> root.comp-code-protect; toggled => { root.selected-preset = 3; } }
+                    CheckBox { text: "Переводить результат"; checked <=> root.comp-translation; toggled => { root.selected-preset = 3; } }
+                    Rectangle { height: 1px; background: SettingsColors.border; }
+                    Text {
+                        text: "Эти параметры влияют на обработку с ИИ. Если выбран облачный сервис, он получит текст. Модель и перевод можно настроить отдельно.";
+                        color: SettingsColors.secondary; wrap: word-wrap; font-size: 14px;
                     }
-                    Rectangle {
-                        border-radius: 10px;
-                        background: root.selected_preset == 1 ? #1a2433 : #181f2a;
-                        border-width: root.selected_preset == 1 ? 2px : 1px;
-                        border-color: root.selected_preset == 1 ? #20C75A : #2b3648;
-
-                        VerticalLayout {
-                            padding: 12px;
-                            spacing: 8px;
-
-                            HorizontalLayout {
-                                alignment: space-between;
-                                Text { text: "🌐"; font-size: 20px; }
-                                Rectangle {
-                                    width: 72px;
-                                    height: 18px;
-                                    border-radius: 9px;
-                                    background: root.selected_preset == 1 ? #20C75A33 : #242e3d;
-                                    Text {
-                                        text: "Мгновенно";
-                                        color: root.selected_preset == 1 ? #20C75A : #8c9ba8;
-                                        font-size: 9px;
-                                        font-weight: 700;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-
-                            Text {
-                                text: "Быстрый перевод";
-                                color: #ffffff;
-                                font-size: 13.5px;
-                                font-weight: 700;
-                            }
-
-                            Text {
-                                text: "Голосовой перевод и действия с текстом (" + root.hud_shortcut + ").";
-                                color: #9fb0c1;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                            }
-
-                            Rectangle { height: 1px; background: #2b3648; }
-
-                            VerticalLayout {
-                                spacing: 3px;
-                                Text { text: "• Перевод RU ⇄ EN"; color: #8c9ba8; font-size: 10.5px; }
-                                Text { text: "• HUD текста на лету"; color: #8c9ba8; font-size: 10.5px; }
-                                Text { text: "• Деловой / краткий тон"; color: #8c9ba8; font-size: 10.5px; }
-                            }
-                        }
-                    }
-                }
-
-                // Card 2: Developer / IT
-                ActionArea {
-                    width: (parent.width - 30px) / 4;
-                    clicked => {
-                        root.selected_preset = 2;
-                        root.comp_mic = true;
-                        root.comp_rewind = true;
-                        root.comp_hud_text = false;
-                        root.comp_clean_fillers = true;
-                        root.comp_punctuation = true;
-                        root.comp_translation = false;
-                        root.comp_code_protect = true;
-                        root.comp_autopaste = true;
-                        root.comp_clipboard = true;
-                        root.comp_popup_hud = true;
-                        root.comp_history = true;
-                    }
-                    Rectangle {
-                        border-radius: 10px;
-                        background: root.selected_preset == 2 ? #1a2433 : #181f2a;
-                        border-width: root.selected_preset == 2 ? 2px : 1px;
-                        border-color: root.selected_preset == 2 ? #20C75A : #2b3648;
-
-                        VerticalLayout {
-                            padding: 12px;
-                            spacing: 8px;
-
-                            HorizontalLayout {
-                                alignment: space-between;
-                                Text { text: "💻"; font-size: 20px; }
-                                Rectangle {
-                                    width: 72px;
-                                    height: 18px;
-                                    border-radius: 9px;
-                                    background: root.selected_preset == 2 ? #20C75A33 : #242e3d;
-                                    Text {
-                                        text: "Tech / Code";
-                                        color: root.selected_preset == 2 ? #20C75A : #8c9ba8;
-                                        font-size: 9px;
-                                        font-weight: 700;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-
-                            Text {
-                                text: "Кодер / Tech";
-                                color: #ffffff;
-                                font-size: 13.5px;
-                                font-weight: 700;
-                            }
-
-                            Text {
-                                text: "Для разработчиков: сохранение camelCase, snake_case и команд bash/git.";
-                                color: #9fb0c1;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                            }
-
-                            Rectangle { height: 1px; background: #2b3648; }
-
-                            VerticalLayout {
-                                spacing: 3px;
-                                Text { text: "• Защита git, docker, api"; color: #8c9ba8; font-size: 10.5px; }
-                                Text { text: "• Rewind Alt+R звука"; color: #8c9ba8; font-size: 10.5px; }
-                                Text { text: "• Форматирование кода"; color: #8c9ba8; font-size: 10.5px; }
-                            }
-                        }
-                    }
-                }
-
-                // Card 3: Custom Scenario (4th block)
-                ActionArea {
-                    width: (parent.width - 30px) / 4;
-                    clicked => {
-                        root.selected_preset = 3;
-                    }
-                    Rectangle {
-                        border-radius: 10px;
-                        background: root.selected_preset == 3 ? #1a2433 : #181f2a;
-                        border-width: root.selected_preset == 3 ? 2px : 1px;
-                        border-color: root.selected_preset == 3 ? #38bdf8 : #2b3648;
-
-                        VerticalLayout {
-                            padding: 12px;
-                            spacing: 8px;
-
-                            HorizontalLayout {
-                                alignment: space-between;
-                                Text { text: "🧩"; font-size: 20px; }
-                                Rectangle {
-                                    width: 78px;
-                                    height: 18px;
-                                    border-radius: 9px;
-                                    background: root.selected_preset == 3 ? #38bdf833 : #242e3d;
-                                    Text {
-                                        text: "Конструктор";
-                                        color: root.selected_preset == 3 ? #38bdf8 : #8c9ba8;
-                                        font-size: 9px;
-                                        font-weight: 700;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-
-                            Text {
-                                text: "Свой сценарий";
-                                color: #ffffff;
-                                font-size: 13.5px;
-                                font-weight: 700;
-                            }
-
-                            Text {
-                                text: "Полная свобода: соберите пайплайн из нужных источников, AI-фильтров и действий.";
-                                color: #9fb0c1;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                            }
-
-                            Rectangle { height: 1px; background: #2b3648; }
-
-                            VerticalLayout {
-                                spacing: 3px;
-                                Text { text: "• Свободный выбор модулей"; color: #8c9ba8; font-size: 10.5px; }
-                                Text { text: "• Тонкая AI-настройка"; color: #8c9ba8; font-size: 10.5px; }
-                                Text { text: "• Индивидуальный вывод"; color: #8c9ba8; font-size: 10.5px; }
-                            }
-                        }
-                    }
+                    Rectangle { vertical-stretch: 1; }
                 }
             }
         }
 
-        // ============================================================
-        // STEP 1: MODULAR COMPONENTS BUILDER
-        // ============================================================
-        if root.current_step == 1 && root.advanced_setup : VerticalLayout {
-            spacing: 12px;
-
-            VerticalLayout {
-                spacing: 3px;
-                Text {
-                    text: root.selected_preset == 3 ? "Конструктор: соберите компоненты сценария" : "Компоненты выбранного шаблона";
-                    color: #ffffff;
-                    font-size: 16px;
-                    font-weight: 700;
-                }
-                Text {
-                    text: "Кликайте по модулям для включения или выключения в вашем пайплайне обработки речи и текста:";
-                    color: #8c9ba8;
-                    font-size: 12px;
-                }
-            }
-
-            HorizontalLayout {
-                spacing: 12px;
-
-                // Section 1: Inputs & Triggers
-                Rectangle {
-                    width: (parent.width - 24px) / 3;
-                    border-radius: 10px;
-                    background: #181f2a;
-                    border-width: 1px;
-                    border-color: #2b3648;
-
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 10px;
-
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Text { text: "📥"; font-size: 14px; }
-                            Text { text: "Источники ввода"; color: #eceef1; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
-                        }
-
-                        // Block 1.1: Microphone
-                        ActionArea {
-                            height: 48px;
-                            clicked => { root.comp_mic = !root.comp_mic; root.selected_preset = 3; }
-                            Rectangle {
-                                border-radius: 6px;
-                                background: root.comp_mic ? #1d2a3a : #141923;
-                                border-width: 1px;
-                                border-color: root.comp_mic ? #20C75A : #293444;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px; alignment: space-between;
-                                    VerticalLayout {
-                                        alignment: center; spacing: 2px;
-                                        Text { text: "🎙️ Микрофон (Голос)"; color: root.comp_mic ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; }
-                                        Text { text: "Диктовка " + root.shortcut; color: #6b7c90; font-size: 9.5px; }
-                                    }
-                                    Rectangle {
-                                        width: 18px; height: 18px; border-radius: 4px;
-                                        background: root.comp_mic ? #20C75A : #1a222e;
-                                        Text { text: root.comp_mic ? "✓" : ""; color: #ffffff; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Block 1.2: System Loopback / Rewind
-                        ActionArea {
-                            height: 48px;
-                            clicked => { root.comp_rewind = !root.comp_rewind; root.selected_preset = 3; }
-                            Rectangle {
-                                border-radius: 6px;
-                                background: root.comp_rewind ? #1d2a3a : #141923;
-                                border-width: 1px;
-                                border-color: root.comp_rewind ? #20C75A : #293444;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px; alignment: space-between;
-                                    VerticalLayout {
-                                        alignment: center; spacing: 2px;
-                                        Text { text: "⏪ Audio Rewind (ПК)"; color: root.comp_rewind ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; }
-                                        Text { text: "Захват 30 сек звука (Alt+R)"; color: #6b7c90; font-size: 9.5px; }
-                                    }
-                                    Rectangle {
-                                        width: 18px; height: 18px; border-radius: 4px;
-                                        background: root.comp_rewind ? #20C75A : #1a222e;
-                                        Text { text: root.comp_rewind ? "✓" : ""; color: #ffffff; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Block 1.3: Selected Text HUD
-                        ActionArea {
-                            height: 48px;
-                            clicked => { root.comp_hud_text = !root.comp_hud_text; root.selected_preset = 3; }
-                            Rectangle {
-                                border-radius: 6px;
-                                background: root.comp_hud_text ? #1d2a3a : #141923;
-                                border-width: 1px;
-                                border-color: root.comp_hud_text ? #20C75A : #293444;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px; alignment: space-between;
-                                    VerticalLayout {
-                                        alignment: center; spacing: 2px;
-                                        Text { text: "📝 Выделенный текст"; color: root.comp_hud_text ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; }
-                                        Text { text: "Действия (" + root.hud_shortcut + ")"; color: #6b7c90; font-size: 9.5px; }
-                                    }
-                                    Rectangle {
-                                        width: 18px; height: 18px; border-radius: 4px;
-                                        background: root.comp_hud_text ? #20C75A : #1a222e;
-                                        Text { text: root.comp_hud_text ? "✓" : ""; color: #ffffff; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Section 2: AI Transformers
-                Rectangle {
-                    width: (parent.width - 24px) / 3;
-                    border-radius: 10px;
-                    background: #181f2a;
-                    border-width: 1px;
-                    border-color: #2b3648;
-
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 8px;
-
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Text { text: "🧠"; font-size: 14px; }
-                            Text { text: "AI-обработка текста"; color: #eceef1; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
-                        }
-
-                        // Block 2.1: Clean Fillers
-                        ActionArea {
-                            height: 42px;
-                            clicked => { root.comp_clean_fillers = !root.comp_clean_fillers; root.selected_preset = 3; }
-                            Rectangle {
-                                border-radius: 6px;
-                                background: root.comp_clean_fillers ? #1d2a3a : #141923;
-                                border-width: 1px;
-                                border-color: root.comp_clean_fillers ? #20C75A : #293444;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px; alignment: space-between;
-                                    Text { text: "🧹 Чистка слов-паразитов"; color: root.comp_clean_fillers ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                                    Rectangle {
-                                        width: 18px; height: 18px; border-radius: 4px;
-                                        background: root.comp_clean_fillers ? #20C75A : #1a222e;
-                                        Text { text: root.comp_clean_fillers ? "✓" : ""; color: #ffffff; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Block 2.2: Punctuation
-                        ActionArea {
-                            height: 42px;
-                            clicked => { root.comp_punctuation = !root.comp_punctuation; root.selected_preset = 3; }
-                            Rectangle {
-                                border-radius: 6px;
-                                background: root.comp_punctuation ? #1d2a3a : #141923;
-                                border-width: 1px;
-                                border-color: root.comp_punctuation ? #20C75A : #293444;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px; alignment: space-between;
-                                    Text { text: "✍️ Пунктуация и стиль"; color: root.comp_punctuation ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                                    Rectangle {
-                                        width: 18px; height: 18px; border-radius: 4px;
-                                        background: root.comp_punctuation ? #20C75A : #1a222e;
-                                        Text { text: root.comp_punctuation ? "✓" : ""; color: #ffffff; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Block 2.3: Translation
-                        ActionArea {
-                            height: 42px;
-                            clicked => { root.comp_translation = !root.comp_translation; root.selected_preset = 3; }
-                            Rectangle {
-                                border-radius: 6px;
-                                background: root.comp_translation ? #1d2a3a : #141923;
-                                border-width: 1px;
-                                border-color: root.comp_translation ? #20C75A : #293444;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px; alignment: space-between;
-                                    Text { text: "🌐 Перевод EN ⇄ RU"; color: root.comp_translation ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                                    Rectangle {
-                                        width: 18px; height: 18px; border-radius: 4px;
-                                        background: root.comp_translation ? #20C75A : #1a222e;
-                                        Text { text: root.comp_translation ? "✓" : ""; color: #ffffff; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Block 2.4: Code Protect
-                        ActionArea {
-                            height: 42px;
-                            clicked => { root.comp_code_protect = !root.comp_code_protect; root.selected_preset = 3; }
-                            Rectangle {
-                                border-radius: 6px;
-                                background: root.comp_code_protect ? #1d2a3a : #141923;
-                                border-width: 1px;
-                                border-color: root.comp_code_protect ? #20C75A : #293444;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px; alignment: space-between;
-                                    Text { text: "💻 Защита кода и camelCase"; color: root.comp_code_protect ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                                    Rectangle {
-                                        width: 18px; height: 18px; border-radius: 4px;
-                                        background: root.comp_code_protect ? #20C75A : #1a222e;
-                                        Text { text: root.comp_code_protect ? "✓" : ""; color: #ffffff; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Section 3: Output Sinks & Actions
-                Rectangle {
-                    width: (parent.width - 24px) / 3;
-                    border-radius: 10px;
-                    background: #181f2a;
-                    border-width: 1px;
-                    border-color: #2b3648;
-
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 8px;
-
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Text { text: "📤"; font-size: 14px; }
-                            Text { text: "Действия и вывод"; color: #eceef1; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
-                        }
-
-                        // Block 3.1: Auto-Paste
-                        ActionArea {
-                            height: 42px;
-                            clicked => { root.comp_autopaste = !root.comp_autopaste; root.selected_preset = 3; }
-                            Rectangle {
-                                border-radius: 6px;
-                                background: root.comp_autopaste ? #1d2a3a : #141923;
-                                border-width: 1px;
-                                border-color: root.comp_autopaste ? #20C75A : #293444;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px; alignment: space-between;
-                                    Text { text: "⌨️ Вставка в активное окно"; color: root.comp_autopaste ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                                    Rectangle {
-                                        width: 18px; height: 18px; border-radius: 4px;
-                                        background: root.comp_autopaste ? #20C75A : #1a222e;
-                                        Text { text: root.comp_autopaste ? "✓" : ""; color: #ffffff; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Block 3.2: Clipboard
-                        ActionArea {
-                            height: 42px;
-                            clicked => { root.comp_clipboard = !root.comp_clipboard; root.selected_preset = 3; }
-                            Rectangle {
-                                border-radius: 6px;
-                                background: root.comp_clipboard ? #1d2a3a : #141923;
-                                border-width: 1px;
-                                border-color: root.comp_clipboard ? #20C75A : #293444;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px; alignment: space-between;
-                                    Text { text: "📋 Буфер обмена (Copy)"; color: root.comp_clipboard ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                                    Rectangle {
-                                        width: 18px; height: 18px; border-radius: 4px;
-                                        background: root.comp_clipboard ? #20C75A : #1a222e;
-                                        Text { text: root.comp_clipboard ? "✓" : ""; color: #ffffff; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Block 3.3: Popup HUD
-                        ActionArea {
-                            height: 42px;
-                            clicked => { root.comp_popup_hud = !root.comp_popup_hud; root.selected_preset = 3; }
-                            Rectangle {
-                                border-radius: 6px;
-                                background: root.comp_popup_hud ? #1d2a3a : #141923;
-                                border-width: 1px;
-                                border-color: root.comp_popup_hud ? #20C75A : #293444;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px; alignment: space-between;
-                                    Text { text: "Текст над островком"; color: root.comp_popup_hud ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                                    Rectangle {
-                                        width: 18px; height: 18px; border-radius: 4px;
-                                        background: root.comp_popup_hud ? #20C75A : #1a222e;
-                                        Text { text: root.comp_popup_hud ? "✓" : ""; color: #ffffff; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Block 3.4: History SQLite
-                        ActionArea {
-                            height: 42px;
-                            clicked => { root.comp_history = !root.comp_history; root.selected_preset = 3; }
-                            Rectangle {
-                                border-radius: 6px;
-                                background: root.comp_history ? #1d2a3a : #141923;
-                                border-width: 1px;
-                                border-color: root.comp_history ? #20C75A : #293444;
-                                HorizontalLayout {
-                                    padding-left: 10px; padding-right: 10px; alignment: space-between;
-                                    Text { text: "📜 История SQLite (Alt+H)"; color: root.comp_history ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                                    Rectangle {
-                                        width: 18px; height: 18px; border-radius: 4px;
-                                        background: root.comp_history ? #20C75A : #1a222e;
-                                        Text { text: root.comp_history ? "✓" : ""; color: #ffffff; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ============================================================
-        // STEP 2: ENGINE SELECTION (LOCAL VS CLOUD)
-        // ============================================================
         if root.current_step == 3 : VerticalLayout {
             spacing: 14px;
 
@@ -880,7 +340,7 @@ export component WizardWindow inherits Window {
                 }
                 Text {
                     text: "Выберите, где распознавать аудио. Перевод и обработку текста можно настроить отдельно.";
-                    color: #8c9ba8;
+                    color: #a1adb8;
                     font-size: 12px;
                 }
             }
@@ -894,9 +354,9 @@ export component WizardWindow inherits Window {
                     clicked => { if root.quick_available { root.use_local_engine = true; } }
                     Rectangle {
                         border-radius: 10px;
-                        background: root.use_local_engine ? #1a2433 : #181f2a;
+                        background: root.use_local_engine ? #20262c : #20262c;
                         border-width: root.use_local_engine ? 2px : 1px;
-                        border-color: root.use_local_engine ? #20C75A : #2b3648;
+                        border-color: root.use_local_engine ? #73e5b1 : #363e46;
 
                         VerticalLayout {
                             padding: 16px;
@@ -909,10 +369,10 @@ export component WizardWindow inherits Window {
                                     width: 100px;
                                     height: 20px;
                                     border-radius: 10px;
-                                    background: root.use_local_engine ? #20C75A33 : #242e3d;
+                                    background: root.use_local_engine ? #73e5b133 : #242e3d;
                                     Text {
                                         text: "На устройстве";
-                                        color: root.use_local_engine ? #20C75A : #8c9ba8;
+                                        color: root.use_local_engine ? #73e5b1 : #a1adb8;
                                         font-size: 9.5px;
                                         font-weight: 700;
                                         horizontal-alignment: center;
@@ -930,34 +390,34 @@ export component WizardWindow inherits Window {
 
                             Text {
                                 text: "Распознавание выполняется на компьютере без API-ключа. Облачная обработка текста настраивается отдельно.";
-                                color: #9fb0c1;
+                                color: #b7c1ca;
                                 font-size: 11.5px;
                                 wrap: word-wrap;
                             }
 
-                            Rectangle { height: 1px; background: #2b3648; }
+                            Rectangle { height: 1px; background: #363e46; }
 
                             VerticalLayout {
                                 spacing: 4px;
-                                Text { text: "• Работает без интернета"; color: #8c9ba8; font-size: 11px; }
-                                Text { text: "• Аудио остаётся на ПК"; color: #8c9ba8; font-size: 11px; }
-                                Text { text: "• Загрузка модели один раз"; color: #8c9ba8; font-size: 11px; }
+                                Text { text: "• Работает без интернета"; color: #a1adb8; font-size: 11px; }
+                                Text { text: "• Аудио остаётся на ПК"; color: #a1adb8; font-size: 11px; }
+                                Text { text: "• Загрузка модели один раз"; color: #a1adb8; font-size: 11px; }
                             }
 
                             Rectangle {
                                 height: 32px;
                                 border-radius: 6px;
-                                background: #131923;
+                                background: #14181c;
                                 border-width: 1px;
                                 border-color: #263345;
                                 HorizontalLayout {
                                     padding-left: 10px;
                                     padding-right: 10px;
                                     alignment: space-between;
-                                    Text { text: "Статус:"; color: #8c9ba8; font-size: 11px; vertical-alignment: center; }
+                                    Text { text: "Статус:"; color: #a1adb8; font-size: 11px; vertical-alignment: center; }
                                     Text {
                                         text: !root.quick_available ? "Нужна полная версия" : root.local_model_ready ? "✓ Модель установлена" : "Нужна загрузка";
-                                        color: root.local_model_ready ? #20C75A : #38bdf8;
+                                        color: root.local_model_ready ? #73e5b1 : #38bdf8;
                                         font-size: 11px;
                                         font-weight: 700;
                                         vertical-alignment: center;
@@ -974,9 +434,9 @@ export component WizardWindow inherits Window {
                     clicked => { root.use_local_engine = false; }
                     Rectangle {
                         border-radius: 10px;
-                        background: !root.use_local_engine ? #1a2433 : #181f2a;
+                        background: !root.use_local_engine ? #20262c : #20262c;
                         border-width: !root.use_local_engine ? 2px : 1px;
-                        border-color: !root.use_local_engine ? #20C75A : #2b3648;
+                        border-color: !root.use_local_engine ? #73e5b1 : #363e46;
 
                         VerticalLayout {
                             padding: 16px;
@@ -989,10 +449,10 @@ export component WizardWindow inherits Window {
                                     width: 104px;
                                     height: 20px;
                                     border-radius: 10px;
-                                    background: !root.use_local_engine ? #20C75A33 : #242e3d;
+                                    background: !root.use_local_engine ? #73e5b133 : #242e3d;
                                     Text {
                                         text: "Нужен интернет";
-                                        color: !root.use_local_engine ? #20C75A : #8c9ba8;
+                                        color: !root.use_local_engine ? #73e5b1 : #a1adb8;
                                         font-size: 9.5px;
                                         font-weight: 700;
                                         horizontal-alignment: center;
@@ -1010,7 +470,7 @@ export component WizardWindow inherits Window {
 
                             Text {
                                 text: "Аудио отправляется в Groq. Если включены облачный перевод или улучшение, их провайдер получает текст.";
-                                color: #9fb0c1;
+                                color: #b7c1ca;
                                 font-size: 11.5px;
                                 wrap: word-wrap;
                             }
@@ -1018,13 +478,13 @@ export component WizardWindow inherits Window {
                             // API Key inputs
                             VerticalLayout {
                                 spacing: 6px;
-                                Text { text: "Groq API Key (whisper-large-v3-turbo):"; color: #8c9ba8; font-size: 11px; }
+                                Text { text: "Ключ Groq для распознавания"; color: #a1adb8; font-size: 11px; }
                                 Rectangle {
                                     height: 30px;
-                                    background: #131923;
+                                    background: #14181c;
                                     border-radius: 6px;
                                     border-width: 1px;
-                                    border-color: #2b3648;
+                                    border-color: #363e46;
                                     LayoutTextInput {
                                         x: 8px;
                                         width: parent.width - 16px;
@@ -1036,13 +496,13 @@ export component WizardWindow inherits Window {
                                     }
                                 }
 
-                                Text { text: "RouterAI API Key (опционально):"; color: #8c9ba8; font-size: 11px; }
+                                Text { text: "Ключ RouterAI для текста (необязательно)"; color: #a1adb8; font-size: 11px; }
                                 Rectangle {
                                     height: 30px;
-                                    background: #131923;
+                                    background: #14181c;
                                     border-radius: 6px;
                                     border-width: 1px;
-                                    border-color: #2b3648;
+                                    border-color: #363e46;
                                     LayoutTextInput {
                                         x: 8px;
                                         width: parent.width - 16px;
@@ -1082,7 +542,7 @@ export component WizardWindow inherits Window {
                 }
                 Text {
                     text: "Убедитесь, что микрофон реагирует на голос, и запомните ключевые сочетания клавиш.";
-                    color: #8c9ba8;
+                    color: #a1adb8;
                     font-size: 12px;
                 }
             }
@@ -1090,9 +550,9 @@ export component WizardWindow inherits Window {
             // Microphone Test Box
             Rectangle {
                 border-radius: 10px;
-                background: #181f2a;
+                background: #20262c;
                 border-width: 1px;
-                border-color: #2b3648;
+                border-color: #363e46;
                 height: 86px;
 
                 VerticalLayout {
@@ -1109,12 +569,12 @@ export component WizardWindow inherits Window {
                             clicked => { root.toggle_mic_test(); }
                             Rectangle {
                                 border-radius: 6px;
-                                background: root.is_testing_mic ? #ef444433 : #20C75A22;
+                                background: root.is_testing_mic ? #ef444433 : #73e5b122;
                                 border-width: 1px;
-                                border-color: root.is_testing_mic ? #ef4444 : #20C75A;
+                                border-color: root.is_testing_mic ? #ef4444 : #73e5b1;
                                 Text {
                                     text: root.is_testing_mic ? "⏹ Остановить тест" : "▶ Тест микрофона";
-                                    color: root.is_testing_mic ? #f87171 : #20C75A;
+                                    color: root.is_testing_mic ? #f87171 : #73e5b1;
                                     font-size: 11px;
                                     font-weight: 700;
                                     horizontal-alignment: center;
@@ -1130,12 +590,12 @@ export component WizardWindow inherits Window {
                         alignment: space-between;
                         Text {
                             text: root.mic_status != "" ? root.mic_status : root.is_testing_mic ? (root.mic_level > 0.06 ? "✓ Сигнал улавливается отлично!" : "Говорите что-нибудь в микрофон...") : "Нажмите «Тест микрофона», чтобы проверить индикатор громкости";
-                            color: root.mic_level > 0.06 ? #20C75A : #8c9ba8;
+                            color: root.mic_level > 0.06 ? #73e5b1 : #a1adb8;
                             font-size: 11px;
                         }
                         if root.is_testing_mic : Text {
                             text: "Уровень: " + round(root.mic_level * 100) + "%";
-                            color: #8c9ba8;
+                            color: #a1adb8;
                             font-size: 11px;
                             font-weight: 600;
                         }
@@ -1146,9 +606,9 @@ export component WizardWindow inherits Window {
             // Hotkeys Cheat-Sheet Card
             Rectangle {
                 border-radius: 10px;
-                background: #181f2a;
+                background: #20262c;
                 border-width: 1px;
-                border-color: #2b3648;
+                border-color: #363e46;
                 height: 120px;
 
                 VerticalLayout {
@@ -1167,14 +627,14 @@ export component WizardWindow inherits Window {
 
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "Голосовая диктовка:"; color: #9fb0c1; font-size: 11.5px; vertical-alignment: center; }
-                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: #131923; Text { text: root.shortcut; overflow: elide; color: #20C75A; font-weight: 700; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; } }
+                                Text { text: "Голосовая диктовка:"; color: #b7c1ca; font-size: 11.5px; vertical-alignment: center; }
+                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: #14181c; Text { text: root.shortcut; overflow: elide; color: #73e5b1; font-weight: 700; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; } }
                             }
 
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "Умный HUD текста:"; color: #9fb0c1; font-size: 11.5px; vertical-alignment: center; }
-                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: #131923; Text { text: root.hud_shortcut; overflow: elide; color: #20C75A; font-weight: 700; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; } }
+                                Text { text: "Умный HUD текста:"; color: #b7c1ca; font-size: 11.5px; vertical-alignment: center; }
+                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: #14181c; Text { text: root.hud_shortcut; overflow: elide; color: #73e5b1; font-weight: 700; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; } }
                             }
                         }
 
@@ -1185,14 +645,14 @@ export component WizardWindow inherits Window {
 
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "Rewind (30 сек звука):"; color: #9fb0c1; font-size: 11.5px; vertical-alignment: center; }
-                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: #131923; Text { text: "Alt + R"; color: #38bdf8; font-weight: 700; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; } }
+                                Text { text: "Rewind (30 сек звука):"; color: #b7c1ca; font-size: 11.5px; vertical-alignment: center; }
+                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: #14181c; Text { text: "Alt + R"; color: #38bdf8; font-weight: 700; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; } }
                             }
 
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "История диктовок:"; color: #9fb0c1; font-size: 11.5px; vertical-alignment: center; }
-                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: #131923; Text { text: "Alt + H"; color: #8c9ba8; font-weight: 700; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; } }
+                                Text { text: "История диктовок:"; color: #b7c1ca; font-size: 11.5px; vertical-alignment: center; }
+                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: #14181c; Text { text: "Alt + H"; color: #a1adb8; font-weight: 700; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; } }
                             }
                         }
                     }
@@ -1217,7 +677,7 @@ export component WizardWindow inherits Window {
                         font-weight: 600;
                         vertical-alignment: center;
                     }
-                    Text { text: "✓ Конфигурация готова"; color: #20C75A; font-size: 11.5px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "✓ Конфигурация готова"; color: #73e5b1; font-size: 11.5px; font-weight: 700; vertical-alignment: center; }
                 }
             }
         }
@@ -1226,14 +686,14 @@ export component WizardWindow inherits Window {
         if root.current_step == 0 : VerticalLayout {
             alignment: center; spacing: 20px;
             Text { text: "Выберите, как будет работать Molvi Flow"; color: SettingsColors.text; font-size: 24px; }
-            Text { text: "Выберите сценарий и распознавание. Проверку микрофона можно пропустить."; color: #9fb0c1; wrap: word-wrap; }
-            Text { text: "Локальная диктовка работает без облака. Контекст окна и передача контекста включаются отдельно."; color: #9fb0c1; wrap: word-wrap; }
+            Text { text: "Выберите сценарий и распознавание. Проверку микрофона можно пропустить."; color: #b7c1ca; wrap: word-wrap; }
+            Text { text: "Локальная диктовка работает без облака. Контекст окна и передача контекста включаются отдельно."; color: #b7c1ca; wrap: word-wrap; }
             if root.quick_available : HorizontalLayout {
                 alignment: start;
                 SettingsAction {
                     height: 36px;
                     label: "Быстрая настройка";
-                    clicked => { root.quick_step = 0; root.quick_setup = true; }
+                    clicked => { root.start-quick-setup(); }
                 }
             }
         }
@@ -1244,12 +704,12 @@ export component WizardWindow inherits Window {
             if root.use_local_engine && !root.model_busy : Button { text: root.local_model_ready ? "Проверить модель" : "Скачать " + root.model_name; clicked => { root.request_model(false); } }
             if root.use_local_engine && !root.model_busy && !root.local_model_ready : Button { text: "Установить с диска…"; clicked => { root.request_model(true); } }
             if root.use_local_engine && root.model_busy && root.model_cancelable : Button { text: "Отменить загрузку"; clicked => { root.cancel_model(); } }
-            if root.use_local_engine : Text { text: "Загрузку можно завершить позже в настройках. Без модели локальная диктовка покажет ошибку и не переключится в облако."; color: #9fb0c1; wrap: word-wrap; }
+            if root.use_local_engine : Text { text: "Загрузку можно завершить позже в настройках. Без модели локальная диктовка покажет ошибку и не переключится в облако."; color: #b7c1ca; wrap: word-wrap; }
         }
         if root.current_step == 5 : VerticalLayout {
             alignment: center; spacing: 18px;
             Text { text: "Обработка и перевод — по желанию"; color: #ffffff; font-size: 22px; }
-            Text { text: "Ключ RouterAI для облачной обработки. Собственный сервер можно настроить в разделе «Распознавание»."; color: #9fb0c1; wrap: word-wrap; }
+            Text { text: "Для облачной обработки текста укажите ключ RouterAI. Другие варианты доступны в разделе «Настройки → Обработка текста»."; color: #b7c1ca; wrap: word-wrap; }
             LineEdit { text <=> root.router_key; input-type: password; placeholder-text: "Ключ RouterAI (необязательно)"; }
             CheckBox { text: "Переводить результат"; checked <=> root.comp_translation; }
             Text { text: "Локальные правила работают без ключа. Для перевода выберите файл GGUF, локальный сервер или облачный сервис в настройках перевода."; color: SettingsColors.secondary; wrap: word-wrap; }
@@ -1267,8 +727,8 @@ export component WizardWindow inherits Window {
             Text { text: "Настройки готовы к сохранению"; color: #ffffff; font-size: 22px; }
             Text { text: root.use_local_engine ? "Локальное распознавание · " + root.model_name : "Облачное распознавание"; color: SettingsColors.secondary; }
             Text { text: root.comp_autopaste ? "Вставлять результат в исходное приложение" : "Копировать результат в буфер обмена"; color: SettingsColors.secondary; }
-            Text { text: root.comp_history ? "История включена" : "История выключена"; color: #9fb0c1; }
-            Text { text: "Проверки, которые вы пропустили, не считаются пройденными. Настройки доступны через меню значка в трее."; color: #9fb0c1; wrap: word-wrap; }
+            Text { text: root.comp_history ? "История включена" : "История выключена"; color: #b7c1ca; }
+            Text { text: "Проверки, которые вы пропустили, не считаются пройденными. Настройки доступны через меню значка в трее."; color: #b7c1ca; wrap: word-wrap; }
         }
 
         // Bottom Navigation Bar
@@ -1283,12 +743,12 @@ export component WizardWindow inherits Window {
                 clicked => { root.open_settings(); }
                 Rectangle {
                     border-radius: 6px;
-                    background: #181f2a;
+                    background: #20262c;
                     border-width: 1px;
-                    border-color: #2d384a;
+                    border-color: #363e46;
                     Text {
-                        text: "⚙️ Все настройки";
-                        color: #8c9ba8;
+                        text: "Все настройки";
+                        color: #a1adb8;
                         font-size: 11.5px;
                         font-weight: 600;
                         horizontal-alignment: center;
@@ -1307,7 +767,7 @@ export component WizardWindow inherits Window {
                     clicked => { root.leave_microphone(); if root.current_step == 1 && root.advanced_setup { root.advanced_setup = false; } else { root.current_step -= 1; } }
                     Rectangle {
                         border-radius: 6px;
-                        background: #1e2633;
+                        background: #20262c;
                         border-width: 1px;
                         border-color: #313d4f;
                         Text {

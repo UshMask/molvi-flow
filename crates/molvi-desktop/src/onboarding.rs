@@ -63,11 +63,42 @@ pub fn is_first_run(store: &HistoryStore) -> bool {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct QuickOptions {
+    pub activation: i32,
+    pub clipboard_only: bool,
+}
+
+impl QuickOptions {
+    pub fn from_settings(settings: &Settings) -> Self {
+        Self {
+            activation: if settings.hotkey_hold_or_toggle {
+                2
+            } else {
+                i32::from(!settings.is_ptt_mode)
+            },
+            clipboard_only: settings.output_mode == molvi_core::OutputMode::ClipboardOnly,
+        }
+    }
+
+    pub fn apply(self, settings: &mut Settings) {
+        settings.is_ptt_mode = self.activation != 1;
+        settings.hotkey_hold_or_toggle = self.activation == 2;
+        settings.output_mode = if self.clipboard_only {
+            molvi_core::OutputMode::ClipboardOnly
+        } else {
+            molvi_core::OutputMode::Paste
+        };
+    }
+}
+
 pub fn apply_quick_setup(
     store: &HistoryStore,
     model: LocalAsrModel,
     shortcut: &str,
     history: bool,
+    denoise: bool,
+    options: QuickOptions,
 ) -> Result<()> {
     if !is_first_run(store) {
         return Ok(());
@@ -77,6 +108,8 @@ pub fn apply_quick_setup(
     settings.local_asr_model = model;
     settings.selected_hotkey = shortcut.to_owned();
     settings.history_enabled = history;
+    settings.rnnoise_enabled = denoise;
+    options.apply(&mut settings);
     settings.microphone_enabled = true;
     settings.ai_polish_enabled = false;
     settings.translate_enabled = false;
@@ -297,13 +330,57 @@ mod tests {
     }
 
     #[test]
+    fn quick_recording_and_output_are_independent() {
+        for activation in 0..=2 {
+            for clipboard_only in [false, true] {
+                let store = HistoryStore::open_in_memory().unwrap();
+                let options = QuickOptions {
+                    activation,
+                    clipboard_only,
+                };
+                apply_quick_setup(&store, LocalAsrModel::GigaAmV4, "F8", true, false, options)
+                    .unwrap();
+                let saved = Settings::load(&store);
+                assert_eq!(saved.is_ptt_mode, activation != 1);
+                assert_eq!(saved.hotkey_hold_or_toggle, activation == 2);
+                assert_eq!(
+                    saved.output_mode == molvi_core::OutputMode::ClipboardOnly,
+                    clipboard_only
+                );
+                let reopened = QuickOptions::from_settings(&saved);
+                assert_eq!(reopened.activation, activation);
+                assert_eq!(reopened.clipboard_only, clipboard_only);
+            }
+        }
+    }
+
+    #[test]
     fn quick_setup_chooses_local_and_reopening_preserves_profile() {
         let store = HistoryStore::open_in_memory().unwrap();
-        assert!(apply_quick_setup(&store, LocalAsrModel::GigaAmV4, "Alt+H", true).is_err());
+        assert!(apply_quick_setup(
+            &store,
+            LocalAsrModel::GigaAmV4,
+            "Alt+H",
+            true,
+            false,
+            Default::default()
+        )
+        .is_err());
         assert!(is_first_run(&store));
-        apply_quick_setup(&store, LocalAsrModel::GigaAmV4, "F8", false).unwrap();
+        apply_quick_setup(
+            &store,
+            LocalAsrModel::GigaAmV4,
+            "F8",
+            false,
+            true,
+            Default::default(),
+        )
+        .unwrap();
         let mut settings = Settings::load(&store);
         assert_eq!(settings.selected_hotkey, "F8");
+        assert!(settings.is_ptt_mode && !settings.hotkey_hold_or_toggle);
+        assert_eq!(settings.output_mode, molvi_core::OutputMode::Paste);
+        assert!(settings.rnnoise_enabled);
         assert!(!settings.history_enabled);
         assert!(settings.use_local_engine && settings.microphone_enabled);
         assert!(!settings.ai_polish_enabled && !settings.translate_enabled);
@@ -312,7 +389,15 @@ mod tests {
         settings.selected_hotkey = "Ctrl+Win".into();
         settings.use_local_engine = false;
         settings.save(&store).unwrap();
-        apply_quick_setup(&store, LocalAsrModel::GigaAmV3, "Right Alt", true).unwrap();
+        apply_quick_setup(
+            &store,
+            LocalAsrModel::GigaAmV3,
+            "Right Alt",
+            true,
+            false,
+            Default::default(),
+        )
+        .unwrap();
         assert_eq!(Settings::load(&store), settings);
     }
     // Unit tests must never access the user's native credential store.

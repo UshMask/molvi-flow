@@ -3,7 +3,7 @@ import { SettingsCard, SettingsColors } from "settings-controls.slint";
 import { LineEdit, TextEdit } from "editors.slint";
 
 export component SpeechWindow inherits ToolWindow {
-    title: "Озвучивание — Molvi Flow"; width: 660px; height: 490px;
+    title: "Озвучивание — Molvi Flow"; width: 700px; height: 520px;
     in-out property <string> text;
     in-out property <string> executable;
     in-out property <string> model;
@@ -16,51 +16,70 @@ export component SpeechWindow inherits ToolWindow {
         "Во сколько начнётся встреча? Успеем ли мы обсудить все три проекта?",
         "Откройте настройки, выберите микрофон и произнесите несколько слов."
     ][root.sample_index - 1];
+    in-out property <bool> piper;
+    private property <bool> ready: !root.piper || (root.executable != "" && root.model != "");
+    out property <string> voice-exe: root.piper ? root.executable : "";
+    out property <string> voice-model: root.piper ? root.model : "";
     callback speak(); callback stop(); callback save_options();
 
     VerticalLayout {
-        padding: 20px; spacing: 12px;
-        WindowHeading { text: "Озвучивание текста"; }
+        padding: 22px; spacing: 12px;
         HorizontalLayout {
-            spacing: 8px; alignment: start;
+            spacing: 10px;
+            WindowHeading { text: "Озвучивание"; horizontal-stretch: 1; }
+            ToolAction { label: root.show-voice-options ? "К тексту" : root.piper ? "Голос Piper" : "Голос Windows";
+                enabled: !root.busy; clicked => { root.show-voice-options = !root.show-voice-options; root.status = ""; } }
+        }
+        if !root.show-voice-options : HorizontalLayout {
+            spacing: 8px;
             for title[index] in ["Мой текст", "Напоминание", "Вопрос", "Инструкция"] : ToolAction {
-                label: title; primary: root.sample_index == index; enabled: !root.busy;
+                label: title; selected: root.sample_index == index; enabled: !root.busy; horizontal-stretch: 1;
                 clicked => { root.sample_index = index; root.status = ""; }
             }
         }
-        if root.sample_index == 0 : TextEdit {
-            text <=> root.text; enabled: !root.busy; vertical-stretch: 1;
-            placeholder-text: "Введите текст или выберите пример выше";
-            wrap: word-wrap;
+        if !root.show-voice-options && root.sample-index == 0 : TextEdit {
+            text <=> root.text; enabled: !root.busy; vertical-stretch: 1; font-size: 19px;
+            placeholder-text: "Введите текст или выберите пример выше"; wrap: word-wrap;
         }
-        if root.sample_index != 0 : SettingsCard {
+        if !root.show-voice-options && root.sample-index != 0 : SettingsCard {
             vertical-stretch: 1;
             Text { text: root.speech_input; color: SettingsColors.text; wrap: word-wrap;
-                font-size: 19px; vertical-alignment: center; }
+                font-size: 23px; vertical-alignment: center; horizontal-alignment: center; }
         }
-        HorizontalLayout {
-            spacing: 10px;
-            SectionLabel { text: root.executable == "" && root.model == "" ? "Голос Windows" : "Голос Piper"; vertical-alignment: center; horizontal-stretch: 1; }
-            if !root.show_voice_options : Text {
-                text: root.executable == "" && root.model == "" ? "Можно подключить Piper" : "Можно вернуться к голосу Windows";
-                color: SettingsColors.muted;
-                vertical-alignment: center;
+        if root.show-voice-options : VerticalLayout {
+            spacing: 12px; vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                for name[i] in ["Windows", "Piper"] : ToolAction {
+                    label: name; selected: root.piper == (i == 1); enabled: !root.busy; horizontal-stretch: 1;
+                    clicked => { root.piper = i == 1; root.status = ""; }
+                }
             }
-            ToolAction { label: root.show_voice_options ? "Свернуть" : "Настроить голос"; enabled: !root.busy;
-                clicked => { root.show_voice_options = !root.show_voice_options; } }
+            SettingsCard {
+                SectionLabel { text: root.piper ? "Локальный голос Piper" : "Системный голос"; }
+                if !root.piper : Text {
+                    text: "Используется голос, установленный в Windows. При сохранении будут очищены настройки Piper.";
+                    color: SettingsColors.secondary; wrap: word-wrap;
+                }
+                if root.piper : VerticalLayout {
+                    spacing: 8px;
+                    Text { text: "Выберите установленный Piper и модель голоса. Файл .onnx.json должен находиться рядом с моделью."; color: SettingsColors.secondary; wrap: word-wrap; }
+                    LineEdit { text <=> root.executable; placeholder-text: "Путь к piper.exe"; enabled: !root.busy; }
+                    LineEdit { text <=> root.model; placeholder-text: "Путь к голосу .onnx"; enabled: !root.busy; }
+                }
+            }
+            Text { text: "Для проверки прозвучит выбранный текст"; color: SettingsColors.secondary; }
+            Text { text: root.speech-input == "" ? "Вернитесь к тексту и выберите пример." : root.speech-input;
+                overflow: elide; font-size: 16px; height: 30px; color: SettingsColors.text; }
+            Rectangle { vertical-stretch: 1; }
         }
-        if root.show_voice_options : SettingsCard {
-            vertical-stretch: 0;
-            Text { text: "Для голоса Windows оставьте оба поля пустыми."; color: SettingsColors.secondary; }
-            LineEdit { text <=> root.executable; placeholder-text: "Путь к piper.exe"; enabled: !root.busy; }
-            LineEdit { text <=> root.model; placeholder-text: "Путь к голосу .onnx (рядом нужен .onnx.json)"; enabled: !root.busy; }
-        }
-        StatusLine { message: root.status != "" ? root.status : root.sample_index == 0 ? "Озвучивание работает на компьютере." : "Пример не заменяет ваш текст. Вернуться к нему можно кнопкой «Мой текст»."; active: root.busy; }
+        StatusLine { message: root.status != "" ? root.status : root.show-voice-options ? "Можно прослушать голос перед сохранением." :
+            root.sample_index == 0 ? "Текст озвучивается на компьютере." : "Ваш черновик остаётся во вкладке «Мой текст»."; active: root.busy; }
         HorizontalLayout {
             spacing: 8px;
-            if root.show_voice_options : ToolAction { label: "Сохранить голос"; enabled: !root.busy; clicked => { root.save_options(); } }
+            if root.show-voice-options : ToolAction { label: "Сохранить голос"; enabled: !root.busy && root.ready; clicked => { root.save_options(); } }
             Rectangle { horizontal-stretch: 1; }
-            if !root.busy : ToolAction { label: root.sample_index == 0 ? "Озвучить" : "Прослушать пример"; primary: true; enabled: root.speech_input != ""; clicked => { root.speak(); } }
+            if !root.busy : ToolAction { label: root.sample_index == 0 ? "Озвучить" : "Прослушать пример"; primary: true; enabled: root.ready && root.speech_input != ""; clicked => { root.speak(); } }
             if root.busy : ToolAction { label: "Остановить"; primary: true; clicked => { root.stop(); } }
         }
     }

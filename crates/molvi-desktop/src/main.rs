@@ -309,8 +309,8 @@ async fn main() -> Result<()> {
         let weak = settings_weak.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                if ui.get_phone_running() {
-                    ui.invoke_phone_transfer();
+                if !ui.invoke_allow_leave() {
+                    return slint::CloseRequestResponse::KeepWindowShown;
                 }
                 ui.set_phone_received("".into());
             }
@@ -319,10 +319,12 @@ async fn main() -> Result<()> {
     });
     let _dashboard = recovery::connect(
         &settings_window,
+        &history_window,
         &window,
         settings_state.clone(),
         history_store.clone(),
         target_history.clone(),
+        sessions.clone(),
     );
     let context_window = ContextWindow::new()?;
     context_settings::connect(
@@ -397,22 +399,6 @@ async fn main() -> Result<()> {
         settings_state.clone(),
         history_store.clone(),
     );
-    settings_window.on_open_meeting({
-        let weak = captions_window.as_weak();
-        let settings = settings_window.as_weak();
-        move || {
-            if let Some(window) = weak.upgrade() {
-                if !window.get_running() && !window.get_meeting() {
-                    window.set_meeting(true);
-                    window.set_transcript("".into());
-                    window.set_status("Звук компьютера не захватывается".into());
-                }
-            }
-            if let Some(sw) = settings.upgrade() {
-                sw.invoke_open_captions();
-            }
-        }
-    });
     let mic_test = microphone_test::MicrophoneTest::new(
         capture.clone(),
         level_state.clone(),
@@ -495,12 +481,16 @@ async fn main() -> Result<()> {
                 }
                 let mut settings = settings_state.lock().unwrap().clone();
                 if let Err(e) = text_models::read_translation(&sw, &mut settings) {
+                    sw.set_translate_options(true);
+                    sw.invoke_navigate(2);
                     sw.set_settings_status(format!("Перевод — {e}").into());
                     return;
                 }
                 let editing_key = match text_models::read_editing(&sw, &mut settings) {
                     Ok(key) => key,
                     Err(e) => {
+                        sw.set_edit_options(true);
+                        sw.invoke_navigate(3);
                         sw.set_settings_status(format!("Редактирование — {e}").into());
                         return;
                     }
@@ -654,6 +644,11 @@ async fn main() -> Result<()> {
                 settings.vocabulary_text = sw.get_vocabulary_text().to_string();
                 settings.fix_terms_by_rules = sw.get_fix_terms_by_rules();
                 settings.pass_vocab_to_llm = sw.get_pass_vocab_to_llm();
+                settings.capture_edges=sw.get_capture_edges();
+                settings.ctc_beam = sw.get_ctc_beam();
+                settings.kenlm_enabled = sw.get_kenlm_enabled();
+                settings.kenlm_path = sw.get_kenlm_path().trim().to_owned();
+                settings.rnnoise_enabled = sw.get_rnnoise_enabled();
                 settings.smart_formatting = sw.get_smart_formatting();
                 settings.windows_commands_enabled = sw.get_windows_commands_enabled();
                 settings.auto_update_enabled = sw.get_auto_update_enabled();
@@ -679,6 +674,16 @@ async fn main() -> Result<()> {
                 settings.use_system_proxy = sw.get_use_system_proxy();
                 settings.validate();
 
+                #[cfg(feature = "local-ai")]
+                if settings.use_local_engine && settings.ctc_beam && settings.kenlm_enabled
+                    && matches!(settings.local_asr_model, LocalAsrModel::GigaAmV4 | LocalAsrModel::V4Fp32)
+                    && !molvi_core::speech_quality::model_path(&settings.kenlm_path).is_ok_and(|p|p.is_file())
+                {
+                    sw.set_advanced_asr(true);
+                    sw.invoke_navigate(1);
+                    sw.set_settings_status("Укажите полный путь к локальному файлу KenLM или положите ru.arpa рядом с программой.".into());
+                    return;
+                }
                 if settings.autostart != settings_state.lock().unwrap().autostart {
                     if let Err(err) = autostart::apply(settings.autostart) {
                         sw.set_settings_status(format!("{err}").into());
@@ -696,6 +701,9 @@ async fn main() -> Result<()> {
                     return;
                 }
                 *settings_state.lock().unwrap() = settings.clone();
+                if let Some(hw) = history.upgrade() {
+                    hw.set_history_enabled(settings.history_enabled);
+                }
                 live_preview::preload(&preload_engine, &settings);
                 apply_settings_to_ui(&sw, &settings);
                 island::apply_settings(&island_window_weak, &settings, &island_controller_save);
@@ -719,6 +727,9 @@ async fn main() -> Result<()> {
                     }
                 }
 
+                if !settings.history_enabled || !settings.use_local_engine || !settings.microphone_enabled {
+                    store.trial_start(false);
+                }
                 rewind_service.configure(&settings);
 
                 // 4. Wake Word service: start/stop immediately.
@@ -727,7 +738,7 @@ async fn main() -> Result<()> {
                 let keyword = settings.wake_word_keyword.clone();
                 if settings.wake_word_enabled && settings.microphone_enabled && ready {
                     let config = wake::config_for_keyword(&keyword);
-                    match wake_service.start(config) {
+                    match wake_service.start(config,settings.capture_edges) {
                         Ok(()) => sw.set_wake_word_status(wake_service.status().into()),
                         Err(err) => sw.set_wake_word_status(format!("⚠️ {err}").into()),
                     }
@@ -746,6 +757,7 @@ async fn main() -> Result<()> {
         });
 
         settings_window.on_reset_settings({
+            let history = history_weak.clone();
             let rewind_service = rewind_service.clone();
             let settings_weak = settings_weak_clone.clone();
             let store = Arc::clone(&store);
@@ -782,6 +794,9 @@ async fn main() -> Result<()> {
                     return;
                 }
                 *settings_state.lock().unwrap() = defaults.clone();
+                if let Some(hw) = history.upgrade() {
+                    hw.set_history_enabled(defaults.history_enabled);
+                }
                 apply_settings_to_ui(&sw, &defaults);
                 island::apply_settings(&island_window_weak, &defaults, &island_controller_reset);
                 if let Some(window) = island_window_weak.upgrade() {
@@ -789,6 +804,7 @@ async fn main() -> Result<()> {
                 }
                 hotkey_manager.apply_config(HotkeyConfig::settings(&defaults));
                 wake_service.stop();
+                store.trial_start(false);
                 rewind_service.configure(&defaults);
                 let (ready, _keywords, status) = wake::probe_models();
                 sw.set_wake_word_models_ready(ready);
@@ -823,8 +839,8 @@ async fn main() -> Result<()> {
             let settings_weak = settings_weak_clone.clone();
             move || {
                 if let Some(sw) = settings_weak.upgrade() {
-                    if sw.get_phone_running() {
-                        sw.invoke_phone_transfer();
+                    if !sw.invoke_allow_leave() {
+                        return;
                     }
                     sw.set_phone_received("".into());
                     let _ = sw.hide();
@@ -954,10 +970,12 @@ async fn main() -> Result<()> {
     );
 
     let open_history = {
+        let state = settings_state.clone();
         let history_weak = history_weak.clone();
         let store = Arc::clone(&history_store);
         Arc::new(move || {
             if let Some(hw) = history_weak.upgrade() {
+                hw.set_history_enabled(state.lock().unwrap().history_enabled);
                 if !hw.get_editing() && !hw.get_processing() {
                     hw.set_status_message("".into());
                     history::refresh(&hw, &store);
@@ -1016,6 +1034,19 @@ async fn main() -> Result<()> {
             rewind_service: rewind_service.clone(),
         },
     );
+
+    history_window.on_history_settings({
+        let open = open_settings.clone();
+        let weak = settings_window.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_navigate(6);
+                if ui.get_active_tab() == 6 {
+                    open();
+                }
+            }
+        }
+    });
 
     settings_window.on_open_history({
         let open_history = Arc::clone(&open_history);
@@ -1256,7 +1287,11 @@ async fn main() -> Result<()> {
                             if let Some(wizard) =
                                 wizard.as_ref().filter(|w| wizard::quick_wizard_focused(w))
                             {
-                                if wizard.get_quick_step() == 2 && !wizard.get_is_testing_mic() {
+                                if wizard.get_quick_step() == 2
+                                    && !wizard.get_examples_open()
+                                    && !wizard.get_model_busy()
+                                    && !wizard.get_is_testing_mic()
+                                {
                                     wizard.invoke_toggle_trial();
                                 }
                             } else {
@@ -1338,6 +1373,7 @@ async fn main() -> Result<()> {
         {
             let window_weak = window_weak.clone();
             let wizard_weak = wizard_weak.clone();
+            let settings_meter = settings_weak.clone();
             let level_state = level_state.clone();
             let mic_test = mic_test.clone();
             let preview = preview_weak.clone();
@@ -1346,6 +1382,11 @@ async fn main() -> Result<()> {
             move || {
                 let lvl = level_state.get();
                 let scaled = microphone_test::display_level(lvl);
+                if let Some(ui) = settings_meter.upgrade() {
+                    if ui.get_home_capturing() {
+                        ui.set_home_level(scaled);
+                    }
+                }
 
                 if let Some(w) = window_weak.upgrade() {
                     if w.get_is_listening() {
@@ -1496,6 +1537,9 @@ async fn main() -> Result<()> {
     log_startup("Starting background event loop...");
     tracing::info!("Starting Slint event loop...");
     let run_res = slint::run_event_loop_until_quit();
+    // Window callbacks may keep the manager alive until thread-local teardown.
+    // Join the hook while Windows still runs its message thread.
+    hotkey_manager.shutdown();
     log_startup(&format!("Slint event loop exited: {:?}", run_res));
     tracing::info!("Slint event loop exited with: {:?}", run_res);
     Ok(())
@@ -1550,6 +1594,11 @@ fn apply_settings_to_ui(ui: &SettingsWindow, settings: &Settings) {
     ui.set_vocabulary_text(settings.vocabulary_text.clone().into());
     ui.set_fix_terms_by_rules(settings.fix_terms_by_rules);
     ui.set_pass_vocab_to_llm(settings.pass_vocab_to_llm);
+    ui.set_capture_edges(settings.capture_edges);
+    ui.set_ctc_beam(settings.ctc_beam);
+    ui.set_kenlm_enabled(settings.kenlm_enabled);
+    ui.set_kenlm_path(settings.kenlm_path.clone().into());
+    ui.set_rnnoise_enabled(settings.rnnoise_enabled);
     ui.set_smart_formatting(settings.smart_formatting);
     ui.set_windows_commands_enabled(settings.windows_commands_enabled);
     ui.set_auto_update_enabled(settings.auto_update_enabled);

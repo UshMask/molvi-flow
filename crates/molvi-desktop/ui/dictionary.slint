@@ -1,11 +1,22 @@
 import { ToolWindow, ToolAction, WindowHeading, SectionLabel, StatusLine } from "tool-window.slint";
-import { SettingsCard } from "settings-controls.slint";
-import { LineEdit } from "editors.slint";
-import { ScrollView, ComboBox, CheckBox } from "std-widgets.slint";
+import { SettingsCard, SettingsColors } from "settings-controls.slint";
+import { LineEdit, TextEdit } from "editors.slint";
+import { ScrollView, ListView, ComboBox, CheckBox } from "std-widgets.slint";
+import { ActionArea } from "action-area.slint";
+
+export struct DictionaryRow {
+    id: string, kind: string, source: string, replacement: string,
+    language: string, application: string, enabled: bool,
+}
+
+export struct TermCandidate {
+    name: string, heard: string, spelling: string, occurrences: int, chosen: bool,
+}
+
 export component DictionaryWindow inherits ToolWindow {
     title: "Словарь — Molvi Flow";
-    width: 640px; height: 610px;
-    in-out property <[string]> names: [];
+    width: 900px; height: 610px;
+    in-out property <[DictionaryRow]> names: [];
     in-out property <int> selected: 0;
     in-out property <string> query;
     in-out property <string> kind: "correction";
@@ -21,47 +32,211 @@ export component DictionaryWindow inherits ToolWindow {
     callback new-entry();
     callback save-entry();
     callback delete-entry();
+    in-out property <string> sample;
+    in-out property <[TermCandidate]> suggestions;
+    in-out property <int> chosen-count;
+    in-out property <bool> from-history: true;
+    callback choose-term(int, bool);
+    callback select-all-terms(bool);
+    callback collect-terms(bool);
+    callback add-terms();
     callback import-file();
     callback export-file();
+    in-out property <int> page;
+    in-out property <string> bulk;
+    in-out property <string> app-filter;
+    in-out property <string> language-filter;
+    in-out property <DictionaryRow> original;
+    private property <bool> application-filter-active: root.app-filter != "" || root.language-filter != "";
+    private property <bool> filters;
+    private property <bool> deleting;
+    private property <bool> bulk-row: original.kind == "bulk";
+    out property <bool> dirty: original.kind != "" && (source != original.source || replacement != original.replacement
+        || kind != original.kind || application != original.application || language != original.language || entry-enabled != original.enabled);
+    callback bulk-settings();
+    public function clear-filters() {
+        root.query = "";
+        root.app-filter = "";
+        root.language-filter = "";
+    }
+    public function load-row(row: DictionaryRow) {
+        root.original = row;
+        root.kind = row.kind;
+        root.source = row.source;
+        root.replacement = row.replacement;
+        root.application = row.application;
+        root.language = row.language;
+        root.entry-enabled = row.enabled;
+        root.deleting = false;
+        root.status = "";
+    }
     VerticalLayout {
-        padding: 20px; spacing: 10px;
-        WindowHeading { text: "Словарь"; }
-        LineEdit { text <=> root.query; placeholder-text: "Поиск по словарю"; edited => { root.query-changed(); } }
-        ScrollView {
+        padding: 24px; spacing: 16px;
+        HorizontalLayout {
+            spacing: 8px;
+            WindowHeading { text: "Словарь"; horizontal-stretch: 1; }
+            for tab[i] in ["Слова и замены", "Подбор слов", "Импорт и экспорт"] : ToolAction {
+                label: tab; selected: root.page == i; enabled: !root.deleting && !root.dirty;
+                clicked => {
+                    root.page = i;
+                    root.status = "";
+                    if i == 1 && root.from-history && root.suggestions.length == 0 { root.collect-terms(true); }
+                }
+            }
+        }
+        if root.page == 0 : HorizontalLayout {
+            spacing: 22px; vertical-stretch: 1;
+            VerticalLayout {
+                width: 330px; spacing: 10px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    LineEdit { text <=> root.query; enabled: !root.dirty && !root.deleting;
+                        placeholder-text: "Слово или замена"; edited => { root.query-changed(); } }
+                    ToolAction { label: "Фильтры"; selected: root.filters || root.application-filter-active;
+                        enabled: !root.dirty && !root.deleting;
+                        clicked => { root.filters = !root.filters; } }
+                }
+                if root.filters : HorizontalLayout {
+                    spacing: 6px;
+                    LineEdit { text <=> root.app-filter; enabled: !root.dirty && !root.deleting;
+                        placeholder-text: "Приложение"; edited => { root.query-changed(); } }
+                    LineEdit { text <=> root.language-filter; enabled: !root.dirty && !root.deleting;
+                        placeholder-text: "Язык, напр. ru"; edited => { root.query-changed(); } }
+                }
+                if root.query != "" || root.application-filter-active : ToolAction {
+                    label: "Сбросить фильтры"; enabled: !root.dirty && !root.deleting;
+                    clicked => { root.clear-filters(); root.query-changed(); }
+                }
+                if root.names.length == 0 : Text {
+                    text: root.query != "" || root.application-filter-active ? "Совпадений нет" : "Добавьте слово вручную или откройте «Подбор слов».";
+                    wrap: word-wrap; color: SettingsColors.secondary;
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for row[i] in root.names : ActionArea {
+                        height: 68px;
+                        enabled: !root.dirty && !root.deleting;
+                        accessible-role: button;
+                        accessible-label: row.source + " → " + row.replacement;
+                        accessible-action-default => { if self.enabled { root.select-entry(i); } }
+                        clicked => { root.select-entry(i); }
+                        Rectangle {
+                            height: 64px; border-radius: 9px;
+                            background: root.selected == i ? SettingsColors.active : transparent;
+                            VerticalLayout {
+                                padding-left: 12px; padding-right: 12px; alignment: center; spacing: 4px;
+                                Text { text: row.replacement; font-weight: 600; font-size: 16px; overflow: elide;
+                                    color: root.selected == i ? SettingsColors.accent : SettingsColors.text; }
+                                Text { color: SettingsColors.secondary; overflow: elide;
+                                    text: (!row.enabled ? "Выключено  ·  " : "") + (row.kind == "bulk" ? "Из списка  ·  " : "")
+                                        + (row.source != row.replacement ? row.source : "Слово")
+                                        + (row.application == "" ? "" : "  ·  " + row.application)
+                                        + (row.language == "" ? "" : "  ·  " + row.language); }
+                            }
+                        }
+                    }
+                }
+                ToolAction { label: "Добавить запись"; primary: true; enabled: !root.dirty && !root.deleting; clicked => { root.new-entry(); } }
+                ToolAction { label: "Массовый ввод и настройки"; enabled: !root.dirty && !root.deleting; clicked => { root.bulk-settings(); } }
+            }
+            SettingsCard {
+                horizontal-stretch: 1;
+                WindowHeading { text: root.bulk-row ? "Из массового списка" : root.selected < 0 ? "Новая запись" : "Правка записи"; font-size: 20px; }
+                if !root.bulk-row : ComboBox {
+                    accessible-label: "Тип записи"; enabled: !root.deleting;
+                    model: ["Слово", "Произношение", "Исправление"];
+                    current-index: root.kind == "word" ? 0 : root.kind == "pronunciation" ? 1 : 2;
+                    selected(value) => { root.kind = ["word", "pronunciation", "correction"][self.current-index]; }
+                }
+                SectionLabel { text: root.kind == "word" ? "Слово" : "Как распознаётся"; }
+                LineEdit { text <=> root.source; enabled: !root.bulk-row && !root.deleting; placeholder-text: "Например, молви флоу"; }
+                SectionLabel { text: "Как писать"; }
+                LineEdit { text <=> root.replacement; enabled: !root.bulk-row && !root.deleting; placeholder-text: root.kind == "word" ? "Как в первой строке" : "Molvi Flow"; }
+                if root.bulk-row : Text { text: "Чтобы изменить эту строку, откройте массовый список и сохраните настройки."; wrap: word-wrap; color: SettingsColors.secondary; }
+                if !root.bulk-row : VerticalLayout {
+                    spacing: 8px;
+                    SectionLabel { text: "Где применять"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit { text <=> root.application; enabled: !root.deleting; placeholder-text: "Все приложения"; }
+                        LineEdit { text <=> root.language; enabled: !root.deleting; placeholder-text: "Все языки"; }
+                    }
+                    Text { text: "Можно указать имя файла, например editor.exe, и код языка, например ru."; wrap: word-wrap; color: SettingsColors.secondary; }
+                    CheckBox { text: "Использовать запись"; enabled: !root.deleting; checked <=> root.entry-enabled; }
+                }
+                Rectangle { vertical-stretch: 1; }
+                if root.deleting : Text { text: "Удалить эту запись из словаря?"; color: SettingsColors.text; }
+                if !root.bulk-row : HorizontalLayout {
+                    spacing: 8px;
+                    if root.selected >= 0 && !root.dirty : ToolAction { label: root.deleting ? "Да, удалить" : "Удалить";
+                        clicked => { if root.deleting { root.delete-entry(); } else { root.deleting = true; } } }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.dirty || root.deleting : ToolAction { label: "Отмена"; clicked => { root.load-row(root.original); } }
+                    if !root.deleting : ToolAction { label: "Сохранить"; primary: true; enabled: root.dirty && root.source != "" && (root.kind == "word" || root.replacement != "");
+                        clicked => { root.save-entry(); } }
+                }
+            }
+        }
+        if root.page == 1 : VerticalLayout {
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                ToolAction { label: "Из истории"; selected: root.from-history;
+                    clicked => { if !root.from-history { root.collect-terms(true); } } }
+                ToolAction { label: "Из текста"; selected: !root.from-history;
+                    clicked => { if root.from-history { root.from-history = false; root.suggestions = []; root.chosen-count = 0; root.status = ""; } } }
+                Rectangle { horizontal-stretch: 1; }
+                if root.from-history : ToolAction { label: "Обновить"; clicked => { root.collect-terms(true); } }
+            }
+            if root.from-history : Text { text: "Названия из двух и более диктовок за последние 100 записей. Поиск выполняется на компьютере."; wrap: word-wrap; color: SettingsColors.secondary; }
+            if !root.from-history : HorizontalLayout {
+                spacing: 10px;
+                TextEdit { text <=> root.sample; height: 74px; accessible-label: "Пример текста"; }
+                ToolAction { label: "Найти слова"; enabled: root.sample != ""; clicked => { root.collect-terms(false); } }
+            }
+            if root.suggestions.length == 0 : Rectangle {
+                vertical-stretch: 1;
+                Text { text: root.from-history ? "Пока нет предложений. Можно подобрать слова из своего текста." : "Вставьте текст с именами и названиями и нажмите «Найти слова».";
+                    wrap: word-wrap; color: SettingsColors.secondary; horizontal-alignment: center; vertical-alignment: center; }
+            }
+            if root.suggestions.length > 0 : VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 12px; height: 32px;
+                    CheckBox { width: 32px; accessible-label: "Выбрать все"; checked: root.chosen-count == root.suggestions.length;
+                        toggled => { root.select-all-terms(self.checked); } }
+                    SectionLabel { text: "Как писать"; horizontal-stretch: 1; }
+                    SectionLabel { text: "Как распознаётся (по желанию)"; horizontal-stretch: 1; }
+                    if root.from-history : SectionLabel { width: 92px; text: "Диктовок"; }
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for row[i] in root.suggestions : HorizontalLayout {
+                        spacing: 12px; height: 46px; padding-top: 5px; padding-bottom: 5px;
+                        CheckBox { width: 32px; accessible-label: row.name; checked: row.chosen;
+                            toggled => { root.choose-term(i, self.checked); } }
+                        LineEdit { text: row.spelling; horizontal-stretch: 1; accessible-label: "Как писать " + row.name;
+                            edited => { row.spelling = self.text; } }
+                        LineEdit { text: row.heard; horizontal-stretch: 1; accessible-label: "Как распознаётся " + row.name;
+                            placeholder-text: "Например, фан база"; edited => { row.heard = self.text; } }
+                        if root.from-history : Text { width: 92px; text: row.occurrences; color: SettingsColors.secondary; vertical-alignment: center; }
+                    }
+                }
+            }
+            Text { text: "Отмеченные слова попадут в общий словарь. Передача словаря ИИ зависит от ваших настроек."; wrap: word-wrap; color: SettingsColors.secondary; }
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                ToolAction { label: "Добавить в словарь · " + root.chosen-count; enabled: root.chosen-count > 0; primary: true; clicked => { root.add-terms(); } }
+                ToolAction { label: "Очистить"; clicked => { root.sample = ""; root.suggestions = []; root.chosen-count = 0; root.status = ""; } }
+            }
+        }
+        if root.page == 2 : ScrollView {
             horizontal-scrollbar-policy: always-off;
             VerticalLayout {
                 alignment: start; spacing: 12px;
-                SettingsCard {
-                    SectionLabel { text: "Термины и исправления"; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        ComboBox { horizontal-stretch: 1; model: root.names; current-index <=> root.selected; selected(value) => { root.select-entry(self.current-index); } }
-                        ToolAction { label: "Добавить"; clicked => { root.new-entry(); } }
-                    }
-                    ComboBox {
-                        accessible-label: "Тип записи";
-                        model: ["Слово", "Произношение", "Исправление"];
-                        current-index: root.kind == "word" ? 0 : root.kind == "pronunciation" ? 1 : 2;
-                        selected(value) => {
-                            root.kind = ["word", "pronunciation", "correction"][self.current-index];
-                        }
-                    }
-                    LineEdit { text <=> root.source; placeholder-text: "Как распознаётся слово или фраза"; }
-                    LineEdit { text <=> root.replacement; placeholder-text: "Правильное написание"; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        LineEdit { text <=> root.language; placeholder-text: "Код языка (ru, en) или пусто для всех"; }
-                        LineEdit { text <=> root.application; placeholder-text: "Имя приложения.exe или пусто для всех"; }
-                    }
-                    CheckBox { text: "Использовать запись"; checked <=> root.entry-enabled; }
-                    HorizontalLayout {
-                        spacing: 8px; alignment: start;
-                        ToolAction { label: "Сохранить"; primary: true; clicked => { root.save-entry(); } }
-                        ToolAction { label: "Удалить запись"; clicked => { root.delete-entry(); } }
-                    }
-                }
-                SettingsCard {
+                if root.page == 2 : SettingsCard {
                     SectionLabel { text: "Импорт и экспорт"; }
+                    Text { text: "Экспорт включает все отдельные записи, кроме массового списка. Импорт добавляет записи в словарь."; wrap: word-wrap; color: SettingsColors.secondary; }
                     LineEdit { text <=> root.file-path; placeholder-text: "Путь к файлу .json / .csv / .txt"; }
                     HorizontalLayout {
                         spacing: 8px; alignment: start;

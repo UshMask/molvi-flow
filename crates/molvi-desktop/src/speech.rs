@@ -46,6 +46,7 @@ pub fn connect(
             if let Some(ui) = weak.upgrade() {
                 let s = settings.lock().unwrap();
                 if !ui.get_busy() {
+                    ui.set_piper(!s.tts_piper_exe.is_empty() || !s.tts_piper_model.is_empty());
                     ui.set_executable(s.tts_piper_exe.clone().into());
                     ui.set_model(s.tts_piper_model.clone().into());
                     ui.set_status("".into());
@@ -58,8 +59,12 @@ pub fn connect(
         let weak = ui.as_weak();
         move || {
             if let Some(ui) = weak.upgrade() {
-                let exe = ui.get_executable().to_string();
-                let model = ui.get_model().to_string();
+                if ui.get_piper() && ui.get_voice_exe().trim().is_empty() {
+                    ui.set_status("Укажите путь к piper.exe".into());
+                    return;
+                }
+                let exe = ui.get_voice_exe().trim().to_owned();
+                let model = ui.get_voice_model().trim().to_owned();
                 if let Err(e) = validate("voice", &exe, &model) {
                     ui.set_status(e.to_string().into());
                     return;
@@ -87,8 +92,8 @@ pub fn connect(
                 return;
             }
             let text = ui.get_speech_input().to_string();
-            let exe = ui.get_executable().trim().to_owned();
-            let model = ui.get_model().trim().to_owned();
+            let exe = ui.get_voice_exe().trim().to_owned();
+            let model = ui.get_voice_model().trim().to_owned();
             if let Err(e) = validate(&text, &exe, &model) {
                 ui.set_status(e.to_string().into());
                 return;

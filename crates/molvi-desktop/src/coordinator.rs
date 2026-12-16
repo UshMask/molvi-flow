@@ -22,12 +22,12 @@ impl From<String> for Vocabulary<'_> {
 }
 
 impl Vocabulary<'_> {
-    fn resolve(self, choice: EngineChoice, settings: &Settings) -> Result<String> {
+    fn resolve(&self, choice: EngineChoice, settings: &Settings) -> Result<String> {
         if !settings.fix_terms_by_rules && !settings.pass_vocab_to_llm {
             return Ok(String::new());
         }
         match self {
-            Self::Fixed(text) => Ok(text),
+            Self::Fixed(text) => Ok(text.clone()),
             Self::ForApplication(store, app) => {
                 let language = match choice {
                     EngineChoice::Cloud => &settings.stt_lang,
@@ -92,6 +92,33 @@ pub fn plan(settings: &Settings, scenario: Option<&Scenario>, mode: &str) -> Res
 
 pub(crate) fn local_polish(settings: &Settings) -> bool {
     settings.editing_is_local()
+}
+
+/// Show whether the home action can send audio or text off this computer.
+/// Never infer privacy from translated presentation strings.
+pub fn home_location(
+    settings: &Settings,
+    scenario: Option<&Scenario>,
+    mode: &str,
+) -> Result<&'static str> {
+    let stages = plan(settings, scenario, mode)?;
+    let local_endpoint =
+        |url: &str| molvi_core::provider::Endpoint::parse(url).is_ok_and(|e| e.local);
+    let stt_local = settings.use_local_engine
+        || scenario.is_some_and(|s| s.local_only)
+        || local_endpoint(&settings.stt_url);
+    let translation_local = settings.translation_backend.is_local()
+        || (settings.translation_provider.eq_ignore_ascii_case("custom")
+            && local_endpoint(&settings.translation_url));
+    Ok(if !stt_local {
+        "Онлайн-распознавание"
+    } else if (stages.contains(&Stage::Polish) && !local_polish(settings))
+        || (stages.contains(&Stage::Translate) && !translation_local)
+    {
+        "Текст обрабатывается онлайн"
+    } else {
+        "На компьютере"
+    })
 }
 
 pub fn route_label(settings: &Settings, scenario: Option<&Scenario>, mode: &str) -> String {
@@ -469,7 +496,16 @@ async fn process_inner(
         }
     };
     let raw = match choice {
-        EngineChoice::Local => local_transcribe(selected_local, samples, settings).await?,
+        EngineChoice::Local => {
+            let mut prefs = (**settings).clone();
+            if prefs.ctc_beam && prefs.fix_terms_by_rules && stages.contains(&Stage::Rules) {
+                let scoped = dictionary.resolve(choice, settings)?;
+                prefs.vocabulary_text = format!("{scoped}\n{}", prefs.vocabulary_text);
+            } else {
+                prefs.vocabulary_text.clear();
+            }
+            local_transcribe(selected_local, samples, &prefs).await?
+        }
         EngineChoice::Cloud => {
             if !settings.live_preview {
                 let unused_local = local.clone();
@@ -688,6 +724,20 @@ pub(crate) async fn local_transcribe(
     samples: Vec<f32>,
     settings: &Settings,
 ) -> Result<String> {
+    let ctc = settings.ctc_beam
+        && matches!(
+            settings.local_asr_model,
+            molvi_core::LocalAsrModel::GigaAmV4 | molvi_core::LocalAsrModel::V4Fp32
+        );
+    let lm = (ctc && settings.kenlm_enabled).then(|| settings.kenlm_path.clone());
+    let denoise = settings.rnnoise_enabled;
+    let terms = ctc.then(|| {
+        if settings.fix_terms_by_rules {
+            settings.vocabulary_text.clone()
+        } else {
+            String::new()
+        }
+    });
     let permit = INFERENCE.acquire().await?;
     let device = settings.local_device;
     let language = settings.local_asr_language.clone();
@@ -695,7 +745,16 @@ pub(crate) async fn local_transcribe(
         let _permit = permit;
         local
             .ok_or_else(|| anyhow!("Локальный движок недоступен"))?
-            .transcribe_samples_with_language(&samples, device, &language)
+            .transcribe_options(
+                &samples,
+                device,
+                &language,
+                molvi_core::FinalOptions {
+                    terms: terms.as_deref(),
+                    kenlm: lm.as_deref(),
+                    denoise,
+                },
+            )
     })
     .await?
 }
@@ -882,6 +941,34 @@ pub async fn preview_transcribe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_distinguishes_online_audio_from_online_text() {
+        let mut settings = Settings {
+            use_local_engine: true,
+            stt_url: "https://cloud.example/v1".into(),
+            llm_url: "https://cloud.example/v1".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            home_location(&settings, None, "RAW").unwrap(),
+            "На компьютере"
+        );
+        assert_eq!(
+            home_location(&settings, None, "POLISH_ONLY").unwrap(),
+            "Текст обрабатывается онлайн"
+        );
+        settings.use_local_engine = false;
+        assert_eq!(
+            home_location(&settings, None, "RAW").unwrap(),
+            "Онлайн-распознавание"
+        );
+        settings.stt_url = "http://127.0.0.1:8080/v1".into();
+        assert_eq!(
+            home_location(&settings, None, "RAW").unwrap(),
+            "На компьютере"
+        );
+    }
 
     #[test]
     fn embedded_engine_takes_priority_and_never_uses_saved_cloud_url() {

@@ -163,19 +163,23 @@ pub fn connect(
             slint::CloseRequestResponse::HideWindow
         }
     });
-    settings_ui.on_open_captions({
+    let open = |meeting: bool| {
         let weak = ui.as_weak();
         let state = settings.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
+                ui.invoke_select_mode(meeting);
                 if !ui.get_running() {
                     ui.set_translate(state.lock().unwrap().captions_translate);
                     ui.set_confirm_clear(false);
                 }
+                ui.window().set_minimized(false);
                 let _ = ui.show();
             }
         }
-    });
+    };
+    settings_ui.on_open_captions(open(false));
+    settings_ui.on_open_meeting(open(true));
     ui.on_save_options({
         let store = store.clone();
         let weak = ui.as_weak();

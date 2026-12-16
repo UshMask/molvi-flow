@@ -77,6 +77,7 @@ pub struct NewHistoryEntry<'a> {
 
 #[derive(Clone)]
 pub struct HistoryStore {
+    pub(crate) trial: Arc<Mutex<crate::accuracy::Trial>>,
     pub(crate) conn: Arc<Mutex<Connection>>,
 }
 
@@ -103,6 +104,7 @@ impl HistoryStore {
         initialize_search(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            trial: Default::default(),
         })
     }
 
@@ -139,6 +141,7 @@ impl HistoryStore {
         initialize_search(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            trial: Default::default(),
         })
     }
 
@@ -288,6 +291,33 @@ impl HistoryStore {
         before: Option<i64>,
         limit: usize,
     ) -> Result<Vec<HistoryEntry>> {
+        self.filtered_page(filter, before, limit, None)
+    }
+
+    /// The desktop date filter always uses the same local day as the list.
+    /// Exports keep the UTC timestamp even when filtered by a local day.
+    pub fn local_history_page(
+        &self,
+        filter: &HistoryFilter,
+        before: Option<i64>,
+        limit: usize,
+        export_utc: bool,
+    ) -> Result<Vec<HistoryEntry>> {
+        self.filtered_page(filter, before, limit, Some(export_utc))
+    }
+
+    pub fn history_entry(&self, id: i64) -> Result<Option<HistoryEntry>> {
+        let page = self.history_page(&HistoryFilter::default(), id.checked_add(1), 1)?;
+        Ok(page.into_iter().find(|row| row.id == id))
+    }
+
+    fn filtered_page(
+        &self,
+        filter: &HistoryFilter,
+        before: Option<i64>,
+        limit: usize,
+        local_filter: Option<bool>,
+    ) -> Result<Vec<HistoryEntry>> {
         if limit == 0 {
             return Ok(Vec::new());
         }
@@ -325,11 +355,22 @@ impl HistoryStore {
         let application = filter.application.trim().to_lowercase();
         let date = filter.date_prefix.trim();
         let mut results = Vec::new();
+        let mut convert = conn.prepare_cached("SELECT COALESCE(datetime(?1, 'localtime'), ?1)")?;
         while let Some(row) = rows.next()? {
-            let timestamp = humanize_timestamp(&row.get::<_, String>(1)?);
-            if !timestamp.starts_with(date) {
+            let utc = humanize_timestamp(&row.get::<_, String>(1)?);
+            let filtered = if local_filter.is_some() {
+                convert.query_row([&utc], |r| r.get::<_, String>(0))?
+            } else {
+                utc.clone()
+            };
+            if !filtered.starts_with(date) {
                 continue;
             }
+            let timestamp = if local_filter == Some(true) {
+                utc
+            } else {
+                filtered
+            };
             let target_app: String = row.get(5)?;
             if !application.is_empty() && !target_app.to_lowercase().contains(&application) {
                 continue;
@@ -428,6 +469,7 @@ impl HistoryStore {
     pub fn delete_entry(&self, id: i64) -> Result<()> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let changed = conn.execute("DELETE FROM history WHERE id = ?1", params![id])?;
+        self.trial.lock().unwrap().remove(id);
         anyhow::ensure!(changed == 1, "Запись уже удалена");
         Ok(())
     }
@@ -437,6 +479,7 @@ impl HistoryStore {
     pub fn delete_all(&self) -> Result<usize> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let deleted = conn.execute("DELETE FROM history", [])?;
+        self.trial.lock().unwrap().clear();
         tracing::info!("Deleted all {} history record(s)", deleted);
         Ok(deleted)
     }
@@ -475,6 +518,7 @@ impl HistoryStore {
         }
         let deleted = conn.execute(&format!("DELETE {predicate}"), [cutoff])?;
         if deleted > 0 {
+            self.trial.lock().unwrap().clear();
             tracing::info!(
                 "Retention: purged {} record(s) older than {} day(s)",
                 deleted,
@@ -669,6 +713,39 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn desktop_filter_and_export_share_the_local_day() {
+        let store = HistoryStore::open_in_memory().unwrap();
+        let id = store
+            .insert_entry("тест", "тест", "RU", "editor", 1.)
+            .unwrap();
+        let utc = "2026-01-01 23:55:00";
+        let local: String = {
+            let conn = store.conn.lock().unwrap();
+            conn.execute(
+                "UPDATE history SET timestamp=?1 WHERE id=?2",
+                params![utc, id],
+            )
+            .unwrap();
+            conn.query_row("SELECT datetime(?1, 'localtime')", [utc], |r| r.get(0))
+                .unwrap()
+        };
+        let filter = HistoryFilter {
+            date_prefix: local[..10].to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            store.local_history_page(&filter, None, 1, false).unwrap()[0].timestamp,
+            local
+        );
+        assert_eq!(
+            store.local_history_page(&filter, None, 1, true).unwrap()[0].timestamp,
+            utc
+        );
+        assert_eq!(store.history_entry(id).unwrap().unwrap().timestamp, utc);
+        assert!(store.history_entry(id + 1).unwrap().is_none());
+    }
+
     #[test]
     fn repeated_corrections_count_once_per_surviving_record_and_application() {
         let store = HistoryStore::open_in_memory().unwrap();

@@ -82,7 +82,10 @@ data class Note(
     val id: String, val created: Long, val raw: String, val text: String,
     val status: String, val error: String, val polish: Boolean, val settings: AppSettings,
     val hasRecording: Boolean = false,
-)
+) {
+    val canEdit: Boolean get() = raw.isNotBlank() &&
+        (status == "READY" || status == "ERROR" || (status == "TRANSCRIBED" && !polish))
+}
 
 class NoteStore(private val context: Context) : SQLiteOpenHelper(context, "notes.db", null, 1) {
     override fun onCreate(db: SQLiteDatabase) {
@@ -113,6 +116,17 @@ class NoteStore(private val context: Context) : SQLiteOpenHelper(context, "notes
             raw?.let { put("raw", it) }; text?.let { put("text", it) }; polish?.let { put("polish", if (it) 1 else 0) }
         }
         check(writableDatabase.update("notes", values, "id=?", arrayOf(id)) == 1) { "Заметка удалена" }
+    }
+    fun saveEdit(id: String, previous: String, text: String): Boolean {
+        val values = ContentValues().apply {
+            put("status", "READY")
+            put("error", "")
+            put("text", text)
+        }
+        return writableDatabase.update("notes", values,
+            "id=? AND (status IN ('READY','ERROR') OR (status='TRANSCRIBED' AND polish=0)) " +
+                "AND (CASE WHEN text='' THEN raw ELSE text END)=?",
+            arrayOf(id, previous)) == 1
     }
     fun list(): List<Note> = readableDatabase.query("notes", null, null, null, null, null, "created DESC").use { cursor ->
         buildList {

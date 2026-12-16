@@ -1,3 +1,5 @@
+import { LearnPrompt } from "learn-prompt.slint";
+import { NavAction, RecordAction, MenuRow, ToolTile } from "dictation-controls.slint";
 import { TextModel } from "text-model.slint";
 import { LineEdit, TextEdit } from "editors.slint";
 import { AboutSlint, ComboBox, SpinBox, CheckBox, ScrollView, Palette } from "std-widgets.slint";
@@ -40,12 +42,25 @@ export component SettingsWindow inherits Window {
     in-out property <bool> phone-running;
     in-out property <bool> phone-streaming;
     in-out property <bool> phone-stopping;
-    in-out property <int> phone-kind;
+    in-out property <int> phone-kind: 6;
+    private property <bool> phone-address-open;
+    private property <bool> phone-files: phone-kind >= 2 && phone-kind <= 5;
+    private property <bool> phone-notes: phone-kind == 0 || phone-kind == 1;
+    private property <[string]> phone-hints: [
+        "Откройте заметку на телефоне. Нажмите «Передать на ПК» и выберите «Текст».",
+        "Откройте заметку с аудио. Выберите «Передать на ПК → Запись». Распознавание выполнит компьютер.",
+        "На телефоне выберите «Связь с ПК → Файлы → На ПК → Словарь». Выберите файл JSON.",
+        "На телефоне выберите «Связь с ПК → Файлы → На ПК → Сценарий». Выберите файл JSON.",
+        "На телефоне выберите «Связь с ПК → Файлы → С ПК → Словарь». Будут переданы отдельные записи без массового списка.",
+        "На телефоне выберите «Связь с ПК → Файлы → С ПК → Сценарий». Будет передан активный сценарий.",
+        "Откройте на телефоне «Связь с ПК → Микрофон». Звук передаётся до 15 минут. Компьютер распознаёт речь без облака и сохранения аудио."
+    ];
     in-out property <int> phone-generation;
     in-out property <string> phone-received;
     in-out property <string> phone-address;
     in property <string> phone-code;
-    in property <string> phone-status;
+    in-out property <string> phone-status;
+    changed phone-kind => { if !root.phone-running && root.phone-received == "" { root.phone-status = ""; } }
     callback phone-detect();
     callback phone-transfer();
     callback phone-accept();
@@ -134,6 +149,11 @@ export component SettingsWindow inherits Window {
     in-out property <string> update_status;
     in-out property <bool> update_busy;
     in-out property <bool> update_available;
+    in-out property <bool> capture_edges;
+    in-out property <bool> ctc_beam;
+    in-out property <bool> kenlm_enabled;
+    in-out property <string> kenlm_path;
+    in-out property <bool> rnnoise_enabled;
     in-out property <bool> smart_formatting;
     in-out property <bool> windows_commands_enabled;
     in-out property <bool> auto_update_enabled;
@@ -210,209 +230,369 @@ export component SettingsWindow inherits Window {
     background: SettingsColors.page;
 
     private property <[string]> section-titles: [
-        "Диктовка", "Распознавание", "Перевод", "Редактирование",
-        "Словарь", "Внешний вид", "Данные", "Сеть", root.update_available ? "Обновление" : "О программе"
+        "Запись и вставка", "Распознавание", "Перевод", "Редактирование",
+        "Словарь", "Внешний вид", "Данные и доступ", "Сеть и прокси", "Обновления и сведения",
+        "Диктовка", "Инструменты", "Настройки", "Телефон", "Последние секунды", "Обработка текста", "Приложение"
     ];
-
-    init => { Palette.color-scheme = ColorScheme.dark; }
-
-    changed active_tab => {
-        section-scroll.content-y = 0px;
-        if root.active_tab == 6 {root.phone-detect();}
-        else if root.phone-running {root.phone-transfer();}
+    in property <string> home-key;
+    in property <float> home-level;
+    in property <bool> home-model-missing;
+    private property <bool> compact-result: root.last-partial || root.show-actions || root.last-can-restore;
+    in-out property <bool> show-list;
+    in property <bool> home-capturing;
+    in property <bool> home-working;
+    in property <bool> home-mic-enabled: true;
+    in property <string> home-location;
+    in property <string> last-time;
+    in-out property <bool> editing-result;
+    in-out property <string> learn-from;
+    in-out property <string> learn-to;
+    in-out property <string> learn-app;
+    in-out property <int> learn-count;
+    callback learn(string);
+    in-out property <bool> can-update-history;
+    in-out property <bool> update-history;
+    in-out property <string> result-draft;
+    private property <bool> show-actions;
+    in-out property <bool> advanced-asr;
+    in-out property <bool> voice-options;
+    in-out property <bool> edit-options;
+    in-out property <bool> translate-options;
+    private property <bool> show-prompt;
+    private property <bool> show-custom-stt;
+    private property <bool> tools-page: active-tab == 10 || active-tab == 12 || active-tab == 13;
+    private property <bool> form-page: active-tab < 9 || active-tab == 13 || active-tab == 14 || active-tab == 15;
+    callback home-toggle();
+    callback home-cancel();
+    callback edit-result();
+    callback save-result();
+    callback allow-leave() -> bool;
+    allow-leave => { return true; }
+    public function navigate(tab: int) {
+        if tab != root.active-tab && root.allow-leave() {
+            root.active-tab = tab;
+        }
     }
+    init => { Palette.color-scheme = ColorScheme.dark; }
+    changed active-tab => {
+        root.learn-from = "";
+        section-scroll.content-y = 0px;
+        root.show-actions = false;
+        root.confirm-model-removal = false;
+        if root.active-tab == 12 { root.phone-detect(); }
+    }
+    changed last-text => {
+        root.show-actions = false;
+        if root.active-tab == 9 { section-scroll.content-y = 0px; }
+    }
+    changed editing-result => {section-scroll.content-y = 0px;}
+
     HorizontalLayout {
         Rectangle {
-            width: 200px;
-            background: SettingsColors.sidebar;
-
-            Rectangle {
-                width: 1px;
-                height: parent.height;
-                x: parent.width - self.width;
-                background: SettingsColors.border;
-            }
-
+            width: 224px; background: SettingsColors.sidebar;
             VerticalLayout {
-                padding: 16px;
-                spacing: 4px;
-
+                padding-left: 12px; padding-right: 12px; padding-top: 20px; padding-bottom: 16px;
+                spacing: 7px;
                 HorizontalLayout {
-                    height: 44px;
-                    spacing: 8px;
+                    height: 44px; padding-left: 8px; spacing: 8px;
                     Rectangle {
-                        width: 36px;
-                        Image {
-                            width: 36px;
-                            height: 36px;
-                            y: (parent.height - self.height) / 2;
-                            source: @image-url("icons/molvi-flow.png");
-                        }
+                        width: 42px;
+                        Image { width: 42px; height: 42px; source: @image-url("icons/molvi-flow.png"); }
                     }
                     Text {
-                        text: "Molvi Flow";
-                        color: SettingsColors.text;
-                        font-size: 18px;
-                        font-weight: 650;
-                        vertical-alignment: center;
+                        text: "Molvi Flow"; color: SettingsColors.text;
+                        font-size: 21px; font-weight: 700; vertical-alignment: center;
                     }
                 }
-                SettingsAction {
-                    height: 36px; label: "Главная"; navigation: true;
-                    selected: root.active_tab == 9;
-                    clicked => { root.active_tab = 9; }
+                Rectangle { height: 16px; }
+                NavAction {
+                    label: "Диктовка"; glyph: @image-url("icons/tabler/microphone.svg");
+                    selected: root.active-tab == 9; clicked => { root.navigate(9); }
                 }
-                for section[index] in root.section-titles : SettingsAction {
-                    height: 36px;
-                    label: section;
-                    navigation: true;
-                    selected: root.active_tab == index;
-                    clicked => { root.active_tab = index; }
+                NavAction {
+                    label: "История"; glyph: @image-url("icons/tabler/history.svg");
+                    clicked => { root.open-history(); }
                 }
-
-                Rectangle { vertical-stretch: 1; min-height: 8px; }
-                Rectangle { height: 1px; background: SettingsColors.border; }
-                SettingsAction {
-                    height: 36px;
-                    label: "Встречи";
-                    clicked => { root.open_meeting(); }
+                NavAction {
+                    label: "Словарь"; glyph: @image-url("icons/tabler/book.svg");
+                    selected: root.active-tab == 4;
+                    clicked => { root.open-dictionary(); }
                 }
-                SettingsAction {
-                    height: 36px;
-                    label: "Озвучивание";
-                    clicked => { root.open_speech(); }
+                NavAction {
+                    label: "Инструменты"; glyph: @image-url("icons/tabler/layout-grid.svg");
+                    selected: root.tools-page; clicked => { root.navigate(10); }
                 }
-                SettingsAction {
-                    height: 36px;
-                    label: "Сценарии";
-                    clicked => { root.open_scenarios(); }
+                Rectangle { vertical-stretch: 1; }
+                NavAction {
+                    label: "Настройки"; glyph: @image-url("icons/tabler/settings.svg");
+                    selected: !root.tools-page && root.active-tab != 9 && root.active-tab != 4;
+                    clicked => { root.navigate(11); }
                 }
             }
         }
-
         VerticalLayout {
             horizontal-stretch: 1;
-
             HorizontalLayout {
-                height: 84px;
-                padding-left: 28px;
-                padding-right: 28px;
-                spacing: 16px;
-
+                height: root.active-tab == 9 && !root.editing-result ? 118px : 82px;
+                padding-left: 32px; padding-right: 32px; spacing: 12px;
                 Text {
-                    text: root.active_tab == 9 ? "Главная" : root.section-titles[root.active_tab];
-                    color: SettingsColors.text;
-                    font-size: 28px;
-                    font-weight: 650;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
+                    text: root.section-titles[root.active-tab];
+                    font-size: root.active-tab == 9 ? 32px : 26px; font-weight: 700;
+                    color: SettingsColors.text; vertical-alignment: center; horizontal-stretch: 1;
                 }
-                if root.active_tab == 0 || root.active_tab == 9 : Rectangle {
-                    width: 160px;
-                    SettingsAction {
-                        width: parent.width;
-                        height: 36px;
-                        y: (parent.height - self.height) / 2;
-                        label: "Мастер настройки";
-                        clicked => { root.run_wizard(); }
+                if root.active-tab == 9 : HorizontalLayout {
+                    alignment: end; spacing: 8px;
+                    Rectangle {
+                        width: 10px;
+                        Rectangle { width: 9px; height: 9px; border-radius: 5px;
+                            background: root.home-location == "На компьютере" ? SettingsColors.accent : #ffbf78; }
+                    }
+                    Text {
+                        text: root.home-location; color: SettingsColors.text;
+                        font-size: 15px; vertical-alignment: center;
+                    }
+                }
+                if root.active-tab == 11 : Rectangle {
+                    width: 181px;
+                    SettingsAction { height: 38px; label: "Проверить диктовку"; clicked => { root.run-wizard(); } }
+                }
+                if root.active-tab != 9 && root.active-tab != 11 && root.active-tab != 10 && root.active-tab != 4 : Rectangle {
+                    width: 143px;
+                    NavAction {
+                        label: "Назад"; compact: true; glyph: @image-url("icons/tabler/chevron-left.svg");
+                        clicked => { root.navigate(root.tools-page ? 10 : root.active-tab == 2 || root.active-tab == 3 ? 14 : root.active-tab == 5 || root.active-tab == 7 || root.active-tab == 8 ? 15 : 11); }
                     }
                 }
             }
-
             section-scroll := ScrollView {
                 vertical-stretch: 1;
                 horizontal-scrollbar-policy: always-off;
                 VerticalLayout {
-                    padding-left: 28px;
-                    padding-right: 28px;
-                    padding-bottom: 24px;
-                    spacing: 16px;
-                    alignment: start;
-
-                    if root.active_tab == 9 : VerticalLayout {
+                    padding-left: 32px; padding-right: 32px; padding-bottom: 20px;
+                    spacing: 14px; alignment: start;
+                    if root.active-tab == 9 : VerticalLayout {
                         spacing: 14px;
-                        SettingsCard {
-                            HorizontalLayout {
-                                spacing: 12px;
-                                Rectangle {
-                                    width: 44px; height: 44px; border-radius: 22px; background: SettingsColors.active;
-                                    Image { width: 22px; height: 22px; source: @image-url("icons/mic.svg"); colorize: SettingsColors.accent; }
+                        if !root.editing-result && !root.compact-result : Rectangle { height: clamp((root.height - 620px) * 0.44, 0px, 60px); }
+                        if !root.editing-result && (!root.compact-result || root.home-capturing) : HorizontalLayout {
+                            alignment: center;
+                            RecordAction {
+                                label: root.home-capturing ? "Остановить" : root.home-working ? "Обработка…" :
+                                    !root.home-mic-enabled ? "Включить диктовку" : root.home-model-missing ? "Подготовить модель" : "Начать диктовку";
+                                recording: root.home-capturing; level: root.home-level;
+                                enabled: !root.home-working && !root.editing-result;
+                                clicked => {
+                                    if !root.home-mic-enabled && !root.home-capturing { root.navigate(0); }
+                                    else if root.home-model-missing && !root.home-capturing { root.navigate(1); }
+                                    else { root.home-toggle(); }
                                 }
-                                VerticalLayout {
-                                    spacing: 4px; horizontal-stretch: 1;
-                                    Text { text: root.home-activity != "" ? root.home-activity : root.home-shortcut; color: SettingsColors.text; font-size: 19px; font-weight: 650; overflow: elide; }
-                                    Text { text: root.home-route; wrap: word-wrap; color: SettingsColors.accent; font-weight: 600; }
-                                }
-                                SettingsAction { label: "Островок и текст"; width: 158px; clicked => { root.active_tab = 5; } }
                             }
-                            Rectangle { height: 1px; background: SettingsColors.border; }
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { text: "Сценарий  ·  " + root.home-scenario; color: SettingsColors.secondary; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
-                                SettingsAction { label: "Сменить сценарий"; width: 158px; clicked => {root.open_scenarios();} }
-                            }
-                            if root.home-timings != "" : Text { text: root.home-timings; color: SettingsColors.muted; font-size: 12px; wrap: word-wrap; }
                         }
+                        if !root.editing-result : HorizontalLayout {
+                            alignment: center; spacing: 10px; height: 38px;
+                            if root.compact-result && !root.home-capturing : SettingsAction {
+                                label: root.home-working ? "Обработка…" : "Новая диктовка"; primary: true;
+                                enabled: !root.home-working;
+                                clicked => {
+                                    if !root.home-mic-enabled {root.navigate(0);}
+                                    else if root.home-model-missing {root.navigate(1);}
+                                    else {root.home-toggle();}
+                                }
+                            }
+                            Text {
+                                text: root.home-activity != "" ? root.home-activity : root.home-model-missing ? "Нужна локальная модель" : root.home-shortcut;
+                                color: SettingsColors.secondary; font-size: 17px;
+                                vertical-alignment: center; overflow: elide;
+                            }
+                            if root.home-key != "" && root.home-activity == "" && !root.home-model-missing : Rectangle {
+                                border-radius: 6px; border-width: 1px; border-color: #768087;
+                                width: key-label.preferred-width + 28px;
+                                key-label := Text { text: root.home-key; color: SettingsColors.text; font-size: 17px; }
+                            }
+                            if root.home-capturing : SettingsAction {
+                                label: "Отменить"; clicked => { root.home-cancel(); }
+                            }
+                        }
+                        if !root.editing-result && !root.compact-result : Rectangle { height: clamp((root.height - 602px) * 0.55, 0px, 80px); }
+                        Rectangle { height: 1px; background: SettingsColors.border; }
+                        Rectangle { height: 2px; }
                         HorizontalLayout {
-                            Text { text: "Последний результат"; color: SettingsColors.text; font-size: 16px; font-weight: 600; horizontal-stretch: 1; }
-                            Text { text: root.last-status; color: root.last-error ? #ffb57d : SettingsColors.muted; }
+                            Text {
+                                text: "Последняя диктовка" + (root.last-time == "" ? "" : "  ·  " + root.last-time);
+                                color: SettingsColors.secondary; font-size: 15px; horizontal-stretch: 1;
+                            }
+                            if root.last-error : Text { text: root.last-status; color: #ffb57d; wrap: word-wrap; }
                         }
-                        if root.last-text == "" : SettingsCard {
-                            Text { text: "Начните диктовку в нужном приложении. Здесь появится текст, даже если его не удастся вставить."; wrap: word-wrap; color: SettingsColors.secondary; }
+                        if root.last-text == "" : Text {
+                            text: "Здесь появится текст первой диктовки.";
+                            font-size: 18px; color: SettingsColors.muted;
                         }
-                        if root.last-text != "" : VerticalLayout {
-                            spacing: 10px;
-                            TextEdit { text: root.last-text; height: 104px; read-only: true; wrap: word-wrap; }
+                        if root.last-text != "" && !root.editing-result : VerticalLayout {
+                            spacing: 12px;
+                            ScrollView {
+                                private property <string> result: root.last-text;
+                                changed result => { self.content-y = 0px; }
+                                height: min(root.height < 650px ? 110px : 138px, result-text.preferred-height);
+                                horizontal-scrollbar-policy: always-off;
+                                content-width: self.width;
+                                content-height: result-text.preferred-height;
+                                result-text := Text {
+                                    x: 0px; y: 0px; width: parent.width - 14px;
+                                    text: root.last-text; font-size: 21px;
+                                    color: SettingsColors.text; wrap: word-wrap;
+                                }
+                            }
                             HorizontalLayout {
+                                spacing: 14px;
+                                NavAction { compact: true; glyph: @image-url("icons/tabler/copy.svg"); label: "Копировать"; clicked => {root.last-copy();} }
+                                NavAction { compact: true; glyph: @image-url("icons/tabler/pencil.svg"); label: "Исправить";
+                                    enabled: !root.last-busy && !root.home-capturing && !root.home-working;
+                                    clicked => {root.edit-result();} }
+                                Rectangle { horizontal-stretch: 1; }
+                                NavAction { compact: true; label: root.show-actions ? "Свернуть" : "Ещё";
+                                    glyph: @image-url("icons/tabler/dots.svg"); clicked => {root.show-actions = !root.show-actions;} }
+                            }
+                            if root.last-partial : Text {
+                                text: "Часть текста могла вставиться. Проверьте поле перед повтором.";
+                                color: #ffb57d; wrap: word-wrap;
+                            }
+                            if root.show-actions || root.last-partial : HorizontalLayout {
                                 spacing: 8px;
-                                SettingsAction { label: "Копировать"; primary: true; clicked => {root.last-copy();} }
                                 SettingsAction { label: root.last-partial ? "Вставить всё…" : "Вставить…"; clicked => {root.last-paste();} }
                                 SettingsAction { label: "Улучшить ИИ…"; enabled: !root.last-busy; clicked => {root.last-polish();} }
-                                SettingsAction { label: "Забыть"; clicked => {root.last-clear();} }
+                                SettingsAction { label: "Убрать с главной"; clicked => {root.last-clear();} }
                             }
                             if root.last-can-restore : SettingsAction {
-                                label: "Вернуть исходный текст";
-                                enabled: !root.last-busy;
-                                clicked => { root.last-restore(); }
+                                label: "Вернуть исходный текст на главной"; enabled: !root.last-busy; clicked => {root.last-restore();}
                             }
                         }
-                        Text {
-                            text: root.last-partial
-                                ? "Проверьте поле. Часть текста уже могла вставиться. «Вставить всё…» повторит весь текст после подтверждения."
-                                : "Alt + Shift + V  ·  Повторить вставку в текущем поле. Последний текст остаётся в памяти до замены, очистки или выхода.";
-                            color: root.last-partial ? #ffb57d : SettingsColors.muted;
-                            font-size: 12px;
-                            wrap: word-wrap;
+                        if root.learn-from != "" : LearnPrompt {
+                            learn-from: root.learn-from;
+                            learn-to: root.learn-to;
+                            learn-app: root.learn-app;
+                            learn-count: root.learn-count;
+                            dismiss => { root.learn-from = ""; }
+                            learn(app) => { root.learn(app); }
                         }
-                        HorizontalLayout {
+                        if root.editing-result : VerticalLayout {
                             spacing: 8px;
-                            SettingsAction { label: "История"; clicked => { root.open_history(); } }
-                            SettingsAction { label: "Словарь"; clicked => { root.open_dictionary(); } }
-                            SettingsAction { label: "Субтитры"; clicked => { root.open_captions(); } }
-                            SettingsAction { label: "Телефон"; clicked => { root.active_tab = 6; } }
-                            SettingsAction { label: "Контекст"; clicked => { root.open_context(); } }
+                            TextEdit { text <=> root.result-draft; height: 104px; wrap: word-wrap; }
+                            if root.can-update-history : CheckBox { text: "Обновить и в истории"; checked <=> root.update-history; }
+                            Text { text: root.can-update-history && root.update-history ? "Вставленный текст не изменится. Исходная диктовка останется в истории." : "Изменится только копия на главной. Уже вставленный текст останется прежним.";
+                                color: SettingsColors.muted; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                SettingsAction { label: root.update-history ? "Сохранить правку" : "Сохранить копию"; enabled: root.result-draft != root.last-text && root.result-draft != ""; primary: true; clicked => { root.save-result(); } }
+                                SettingsAction { label: "Отменить"; clicked => { root.editing-result = false; root.result-draft = ""; } }
+                            }
+                        }
+                        if root.show-actions : VerticalLayout {
+                            spacing: 6px;
+                            Text { text: "Alt + Shift + V  ·  Вставить последний текст в активное поле"; color: SettingsColors.secondary; wrap: word-wrap; }
+                            Text { text: "Горячая клавиша  ·  " + root.home-route; color: SettingsColors.muted; wrap: word-wrap; }
+                            Text { text: root.home-scenario; color: SettingsColors.muted; wrap: word-wrap; }
+                            Text { text: root.home-timings; color: SettingsColors.muted; wrap: word-wrap; }
                         }
                     }
-
+                    if root.active-tab == 10 : VerticalLayout {
+                        alignment: start; spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            ToolTile { glyph: @image-url("icons/phone.svg"); label: "Телефон";
+                                detail: "Микрофон, заметки и обмен файлами";
+                                clicked => { root.navigate(12); } }
+                            ToolTile { glyph: @image-url("icons/profiles.svg"); label: "Сценарии";
+                                detail: "Задать правила диктовки для разных приложений";
+                                clicked => { root.open-scenarios(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            ToolTile { glyph: @image-url("icons/meeting.svg"); label: "Встречи";
+                                detail: "Расшифровать разговор и сохранить заметки";
+                                clicked => { root.open-meeting(); } }
+                            ToolTile { glyph: @image-url("icons/captions.svg"); label: "Субтитры";
+                                detail: "Читать речь с компьютера с переводом или без него";
+                                clicked => { root.open-captions(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            ToolTile { glyph: @image-url("icons/read-aloud.svg"); label: "Озвучивание";
+                                detail: "Прочитать текст вслух"; clicked => { root.open-speech(); } }
+                            ToolTile { glyph: @image-url("icons/recent-sound.svg"); label: "Последние секунды";
+                                detail: "Распознать звук, который только что прозвучал · Alt+R";
+                                clicked => { root.navigate(13); } }
+                        }
+                    }
+                    if root.active-tab == 11 : VerticalLayout {
+                        alignment: start;
+                        MenuRow { label: "Запись и вставка"; detail: "Клавиша, микрофон и шумоподавление";
+                            status: (root.selected-hotkey == "Right Alt" ? "Правый Alt" : root.selected-hotkey == "Right Ctrl" ? "Правый Ctrl" : root.selected-hotkey)
+                                + (root.output-mode == 1 ? "  ·  Буфер" : "  ·  Вставка"); clicked => { root.navigate(0); } }
+                        MenuRow { label: "Распознавание"; detail: "Язык, модель и сервис";
+                            status: root.use-local-engine ? ["GigaAM v3", "GigaAM v4", "Multilingual v2", "GigaAM v4 RNN-T", "GigaAM v4 FP32"][root.local-asr-model] : "Через сервис";
+                            highlighted: root.use-local-engine && root.local-model-ready; clicked => { root.navigate(1); } }
+                        MenuRow { label: "Обработка текста"; detail: "Оформление и действия с выделением";
+                            status: root.translate-enabled ? (root.ai-polish-enabled ? "Перевод и ИИ" : "Перевод") : root.ai-polish-enabled ? "Редактор с ИИ" : "Без перевода и ИИ";
+                            clicked => { root.navigate(14); } }
+                        MenuRow { label: "Данные и доступ"; detail: "История, контекст окна и словарь";
+                            status: !root.history-enabled ? "История выключена" : root.retention-days == "0" ? "Без ограничения" : "История · " + root.retention-days + " дн.";
+                            clicked => { root.navigate(6); } }
+                        MenuRow { label: "Приложение"; detail: "Запуск, внешний вид, обновления и сеть";
+                            status: root.autostart ? "Автозапуск" : ""; clicked => { root.navigate(15); } }
+                    }
+                    if root.active-tab == 14 : VerticalLayout {
+                        alignment: start;
+                        spacing: 10px;
+                    SettingsCard {
+                        Text { text: "Оформление без ИИ"; color: SettingsColors.text; font-size: 16px; font-weight: 600; }
+                        CheckBox { text: "Удалять слова-паразиты и звуки заминки"; checked <=> root.remove_fillers; }
+                        CheckBox { text: "Заменять кавычки на «ёлочки»"; checked <=> root.fix_quotes; }
+                        CheckBox { text: "Умное оформление абзацев и списков"; checked <=> root.smart_formatting; }
+                        CheckBox { text: "Сохранять код в обратных кавычках"; checked <=> root.protect_code; }
+                    }
+                    SettingsCard {
+                        CheckBox { text: "Панель действий с выделенным текстом"; checked <=> root.hud_enabled; }
+                        if root.hud-enabled : SettingsField {
+                            label: "Клавиши панели";
+                            LineEdit { width: 184px; text <=> root.selected_text_hotkey; placeholder-text: "Alt+U"; }
+                        }
+                    }
+                    MenuRow { label: "Перевод"; detail: root.translate-enabled ? "Включён для диктовки" : "Языки, модель и проверка перевода"; clicked => { root.navigate(2); } }
+                        MenuRow { label: "Редактирование"; detail: root.ai-polish-enabled ? "Включено для диктовки" : "Стиль, модель ИИ и инструкции"; clicked => { root.navigate(3); } }
+                    }
+                    if root.active-tab == 14 && root.ai-polish-enabled && root.translate-enabled : SettingsField {
+                        label: "Порядок обработки";
+                        ComboBox { model: ["Перевод → Редактирование", "Редактирование → Перевод"]; current-index <=> root.pipeline_order; }
+                    }
+                    if root.active-tab == 15 : VerticalLayout {
+                        CheckBox { text: "Запускать при входе в Windows"; checked <=> root.autostart; }
+                        alignment: start;
+                        MenuRow { label: "Внешний вид"; detail: "Островок, черновик и панель выделения"; clicked => { root.navigate(5); } }
+                        MenuRow { label: "Обновления и сведения"; detail: "Версия, проверка обновлений и лицензии"; clicked => { root.navigate(8); } }
+                        MenuRow { label: "Сеть и прокси"; detail: root.use-system-proxy ? "Системный прокси Windows" : "Прямое соединение"; clicked => { root.navigate(7); } }
+                        HorizontalLayout {
+                            padding-top: 20px; alignment: end;
+                            SettingsAction { label: "Сбросить все настройки…"; clicked => { root.reset_settings(); } }
+                        }
+                    }
                     if root.active_tab == 0 : VerticalLayout {
-                        spacing: 20px;
+                        spacing: 12px;
 
                         VerticalLayout {
                             spacing: 8px;
-                            Text { text: "Управление записью"; color: SettingsColors.secondary; font-size: 14px; font-weight: 600; }
+                            Text { text: "Горячая клавиша"; color: SettingsColors.secondary; font-size: 14px; font-weight: 600; }
                             SettingsCard {
                                 SettingsField {
                                     label: "Режим записи";
                                     ComboBox {
                                         width: 240px;
                                         height: 36px;
-                                        model: ["Удержание", "Переключение", "Нажатие или удержание"];
+                                        model: ["Удерживать", "По нажатию", "Нажатие или удержание"];
                                         current-index <=> root.hotkey_activation;
                                     }
                                 }
                                 Rectangle { height: 1px; background: SettingsColors.border; }
                                 SettingsField {
-                                    label: "Горячая клавиша диктовки";
+                                    label: "Клавиша или сочетание";
                                     LineEdit {
                                         width: 240px;
                                         height: 36px;
@@ -420,14 +600,9 @@ export component SettingsWindow inherits Window {
                                         placeholder-text: "Ctrl+Win";
                                     }
                                 }
-                                SettingsField {
-                                    label: "Действия с выделением";
-                                    LineEdit {
-                                        width: 240px;
-                                        height: 36px;
-                                        text <=> root.selected_text_hotkey;
-                                        placeholder-text: "Alt+U";
-                                    }
+                                if root.hotkey-activation == 1 : Text {
+                                    text: "Первое нажатие начинает запись, следующее останавливает.";
+                                    color: SettingsColors.secondary; wrap: word-wrap;
                                 }
                                 if root.hotkey_activation == 0 : CheckBox {
                                     text: "Двойное нажатие оставляет запись включённой";
@@ -438,44 +613,51 @@ export component SettingsWindow inherits Window {
 
                         VerticalLayout {
                             spacing: 8px;
-                            Text { text: "Вывод текста"; color: SettingsColors.secondary; font-size: 14px; font-weight: 600; }
+                            Text { text: "Вставка текста"; color: SettingsColors.secondary; font-size: 14px; font-weight: 600; }
                             SettingsCard {
                                 SettingsField {
-                                    label: "После распознавания";
+                                    label: "После записи";
                                     ComboBox {
                                         width: 240px;
                                         height: 36px;
-                                        model: ["Вставить в активное окно", "Скопировать в буфер"];
+                                        model: ["Вставить в поле", "Только в буфер"];
                                         current-index <=> root.output_mode;
                                     }
                                 }
-                                CheckBox { text: "Оставлять вставленный текст в буфере обмена"; checked <=> root.keep_clipboard; }
+                                if root.output-mode == 0 : CheckBox { text: "Оставлять вставленный текст в буфере обмена"; checked <=> root.keep_clipboard; }
                             }
                         }
 
-                        VerticalLayout {
+                        SettingsCard {
+                            CheckBox { text: "Диктовка с микрофона"; checked <=> root.microphone_enabled; }
+                            if root.microphone-enabled : CheckBox { text: "Подавлять фоновый шум при локальном распознавании"; checked <=> root.rnnoise-enabled; }
+                            if root.microphone-enabled : Text {
+                                text: root.rnnoise-enabled ? "RNNoise фильтрует звук перед распознаванием на ПК." : "В тихой комнате шумоподавление можно оставить выключенным.";
+                                color: SettingsColors.secondary; wrap: word-wrap;
+                            }
+                        }
+                        SettingsAction {
+                            label: root.voice-options ? "Свернуть голосовые команды и активацию" :
+                                "Голосовые команды и активация" + (root.wake-word-enabled ? "  ·  Слушать ключевое слово" : "");
+                            clicked => { root.voice-options = !root.voice-options; }
+                        }
+                        if root.voice-options : VerticalLayout {
                             spacing: 8px;
-                            Text { text: "Поведение приложения"; color: SettingsColors.secondary; font-size: 14px; font-weight: 600; }
                             SettingsCard {
-                                CheckBox { text: "Запускать при входе в Windows"; checked <=> root.autostart; }
-                                CheckBox { text: "Разрешить диктовку с микрофона"; checked <=> root.microphone_enabled; }
-                                CheckBox { text: "Панель действий с выделенным текстом"; checked <=> root.hud_enabled; }
                                 CheckBox { text: "Голосовые команды в диктовке"; checked <=> root.voice_commands_enabled; }
                                 if root.voice_commands_enabled : Text {
                                     text: "После слова «команда» скажите «новый абзац», «сделай списком», «удали последнее предложение», «начни заново» или «отмени последнее исправление». Официальный стиль и перевод на английский требуют включённых этапов ИИ и перевода.";
                                     color: SettingsColors.muted; wrap: word-wrap;
                                 }
-                                CheckBox { text: "Умное оформление абзацев и списков"; checked <=> root.smart_formatting; }
                                 CheckBox { text: "Открывать приложения Windows по голосу"; checked <=> root.windows_commands_enabled; }
                                 if root.windows_commands_enabled : Text {
                                     text: "Скажите «Компьютер, открой блокнот», «…калькулятор» или «…проводник». Каждый запуск требует подтверждения.";
                                     color: SettingsColors.muted; wrap: word-wrap;
                                 }
-                                CheckBox { text: "Сохранять код в обратных кавычках"; checked <=> root.protect_code; }
                             }
                         }
 
-                        VerticalLayout {
+                        if root.voice-options : VerticalLayout {
                             spacing: 8px;
                             Text { text: "Голосовая активация"; color: SettingsColors.secondary; font-size: 14px; font-weight: 600; }
                             SettingsCard {
@@ -500,23 +682,32 @@ export component SettingsWindow inherits Window {
                 if root.active_tab == 1 : VerticalLayout {
                     alignment: start;
                     spacing: 12px;
-                    CheckBox {
-                        text: "Распознавать речь на этом компьютере с GigaAM";
-                        checked <=> root.use_local_engine;
+                    HorizontalLayout {
+                        spacing: 8px; height: 40px;
+                        SettingsAction {
+                            label: "На компьютере"; selected: root.use-local-engine;
+                            enabled: !root.local-model-downloading;
+                            clicked => { root.use-local-engine = true; }
+                        }
+                        SettingsAction {
+                            label: "Через сервис"; selected: !root.use-local-engine;
+                            enabled: !root.local-model-downloading;
+                            clicked => { root.use-local-engine = false; root.confirm-model-removal = false; }
+                        }
                     }
                     Text {
                         text: root.use_local_engine
-                            ? "Диктовка работает без интернета после установки модели. Перевод и редактирование настраиваются отдельно."
+                            ? "После установки модели речь распознаётся без интернета."
                             : "Если настроен облачный сервис, он получит аудио. Без ключа программа может использовать установленную модель.";
                         color: SettingsColors.secondary;
                         wrap: word-wrap;
                     }
 
-                    SettingsCard {
+                    if root.use-local-engine : SettingsCard {
                         SettingsField {
                             label: "Локальная модель";
                             ComboBox {
-                                model: ["GigaAM v3 · русский", "GigaAM v4 · русский и английский", "GigaAM Multilingual v2 · 21 язык"];
+                                model: ["GigaAM v3 · русский", "GigaAM v4 · русский и английский", "GigaAM Multilingual v2 · 21 язык", "GigaAM v4 RNN-T · 256 МБ", "GigaAM v4 CTC FP32 · 952 МБ"];
                                 current-index <=> root.local_asr_model;
                                 enabled: !root.local_model_downloading;
                             }
@@ -539,7 +730,7 @@ export component SettingsWindow inherits Window {
                                 primary: root.model_retry || !root.local_model_ready;
                                 clicked => { root.download_local_model(); }
                             }
-                            SettingsAction { label: "Выбрать файл ONNX…"; clicked => { root.import_local_model(); } }
+                            SettingsAction { label: "Установить с диска…"; clicked => { root.import_local_model(); } }
                             if root.local_model_ready || root.model_retry : SettingsAction {
                                 label: "Удалить…";
                                 clicked => { root.confirm_model_removal = true; }
@@ -576,16 +767,44 @@ export component SettingsWindow inherits Window {
                         }
                     }
 
-                    HorizontalLayout {
+                    if root.use-local-engine : VerticalLayout {
+                        spacing: 10px;
+                        SettingsAction {
+                            label: root.advanced-asr ? "Скрыть дополнительные параметры" : "Дополнительные параметры";
+                            clicked => { root.advanced-asr = !root.advanced-asr; }
+                        }
+                        if root.advanced-asr : VerticalLayout {
+                            spacing: 10px;
+                            if root.local_asr_model == 1 || root.local_asr_model == 4 : CheckBox {
+                                text: "Сравнивать варианты CTC (эксперимент)";
+                                checked <=> root.ctc_beam;
+                            }
+                            if (root.local_asr_model == 1 || root.local_asr_model == 4) && root.ctc_beam : CheckBox {
+                                text: "KenLM · уточнять русские фразы по контексту";
+                                checked <=> root.kenlm_enabled;
+                            }
+                            if (root.local_asr_model == 1 || root.local_asr_model == 4) && root.ctc_beam && root.kenlm_enabled : LineEdit {
+                                text <=> root.kenlm_path;
+                                accessible-label: "Файл языковой модели KenLM";
+                                placeholder-text: "Пусто — ru.arpa рядом с программой";
+                            }
+                            CheckBox { text: "Запас записи до и после нажатия клавиши"; checked <=> root.capture_edges; }
+                            if root.capture_edges : Text {
+                                text: "До 300 мс перед стартом, если микрофон уже работает, и 200 мс после остановки.";
+                                color: SettingsColors.secondary; wrap: word-wrap;
+                            }
+                        }
+                    }
+                    if root.use-local-engine && root.advanced-asr : HorizontalLayout {
                         spacing: 12px;
                         Text { text: "Устройство"; color: SettingsColors.text; vertical-alignment: center; horizontal-stretch: 1; }
                         ComboBox {
-                            model: [root.local_asr_model == 1 ? "Авто · процессор для GigaAM v4" : "Авто · DirectML при наличии", "Видеокарта (DirectML)", "Процессор"];
+                            model: [(root.local_asr_model == 1 || root.local_asr_model >= 3) ? "Авто · процессор для GigaAM v4" : "Авто · DirectML при наличии", "Видеокарта (DirectML)", "Процессор"];
                             current-index <=> root.local_device;
                         }
                     }
 
-                    SettingsCard {
+                    if !root.use-local-engine : SettingsCard {
                         Text { text: "Облачное распознавание · Groq"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
                         HorizontalLayout {
                             spacing: 8px;
@@ -604,13 +823,17 @@ export component SettingsWindow inherits Window {
                             LineEdit { width: 260px; text <=> root.stt_model; }
                         }
                         Rectangle { height: 1px; background: SettingsColors.border; }
-                        Text { text: "Другой сервер"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
+                        SettingsAction { label: "Другой сервер"; selected: root.show-custom-stt || root.stt-url != "";
+                            clicked => { root.show-custom-stt = !root.show-custom-stt; } }
+                        if root.show-custom-stt || root.stt-url != "" : VerticalLayout {
+                            spacing: 8px;
                         Text { text: "Для сервера с интерфейсом OpenAI укажите его адрес и ключ. Для Groq оставьте адрес пустым."; color: SettingsColors.secondary; wrap: word-wrap; }
                         LineEdit { text <=> root.stt_url; placeholder-text: "https://server/v1 или http://localhost:8080/v1"; edited => { root.custom_stt_key = ""; } }
                         HorizontalLayout {
                             spacing: 8px;
                             LineEdit { text <=> root.custom_stt_key; input-type: password; placeholder-text: "Ключ сервера распознавания"; horizontal-stretch: 1; }
                             SettingsAction { label: "Проверить сервер"; clicked => { root.check_custom_provider(true); } }
+                        }
                         }
                     }
                 }
@@ -622,23 +845,6 @@ export component SettingsWindow inherits Window {
                     alignment: start;
                     spacing: 12px;
                     CheckBox { text: "Переводить текст после диктовки"; checked <=> root.translate_enabled; }
-                    TextModel {
-                        translation: true;
-                        backend <=> root.translation_backend;
-                        file <=> root.translation-gguf-path;
-                        provider <=> root.translation_provider;
-                        url <=> root.translation_url;
-                        model <=> root.translate_model;
-                        server-url <=> root.translation-server-url;
-                        server-model <=> root.translation-server-model;
-                        server-key <=> root.translation-server-key;
-                        api-key <=> root.router_key;
-                        status <=> root.translation_test_status;
-                        busy: root.translation-busy;
-                        provider-changed => {root.translation-provider-changed();}
-                        choose-file => {root.choose-gguf(true);}
-                        test => {root.test_translation_service();}
-                    }
                     SettingsCard {
                         Text { text: "Направление перевода"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
                         HorizontalLayout {
@@ -668,9 +874,26 @@ export component SettingsWindow inherits Window {
                         }
                         Text { text: "Для перевода выделенного текста нажмите Alt + Q."; color: SettingsColors.muted; wrap: word-wrap; font-size: 12px; }
                     }
-                    SettingsField {
-                        label: "Порядок обработки";
-                        ComboBox { model: ["Перевод → Редактирование", "Редактирование → Перевод"]; current-index <=> root.pipeline_order; }
+                    if !root.translate-enabled : SettingsAction {
+                        label: root.translate-options ? "Свернуть параметры модели" : "Настроить модель для перевода по Alt + Q";
+                        clicked => { root.translate-options = !root.translate-options; }
+                    }
+                    if root.translate-enabled || root.translate-options || root.translation-busy : TextModel {
+                        translation: true;
+                        backend <=> root.translation_backend;
+                        file <=> root.translation-gguf-path;
+                        provider <=> root.translation_provider;
+                        url <=> root.translation_url;
+                        model <=> root.translate_model;
+                        server-url <=> root.translation-server-url;
+                        server-model <=> root.translation-server-model;
+                        server-key <=> root.translation-server-key;
+                        api-key <=> root.router_key;
+                        status <=> root.translation_test_status;
+                        busy: root.translation-busy;
+                        provider-changed => {root.translation-provider-changed();}
+                        choose-file => {root.choose-gguf(true);}
+                        test => {root.test_translation_service();}
                     }
                 }
 
@@ -678,6 +901,12 @@ export component SettingsWindow inherits Window {
                     alignment: start;
                     spacing: 12px;
                     CheckBox { text: "Редактировать текст с помощью ИИ после диктовки"; checked <=> root.ai_polish_enabled; }
+                    if !root.ai-polish-enabled : SettingsAction {
+                        label: root.edit-options ? "Свернуть параметры модели" : "Настроить модель для правки по Alt + W";
+                        clicked => { root.edit-options = !root.edit-options; }
+                    }
+                    if root.ai-polish-enabled || root.edit-options || root.local-llm-busy : VerticalLayout {
+                        spacing: 12px;
                     TextModel {
                         backend <=> root.edit-backend;
                         file <=> root.local_llm_path;
@@ -693,22 +922,17 @@ export component SettingsWindow inherits Window {
                         choose-file => {root.choose-gguf(false);}
                         test => {root.check_local_llm();}
                     }
-                    SettingsField {
-                        label: "Порядок обработки";
-                        ComboBox { model: ["Перевод → Редактирование", "Редактирование → Перевод"]; current-index <=> root.pipeline_order; }
-                    }
-                    Text { text: "Правила без ИИ"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
-                    CheckBox { text: "Удалять слова-паразиты и звуки заминки"; checked <=> root.remove_fillers; }
-                    CheckBox { text: "Заменять кавычки на «ёлочки»"; checked <=> root.fix_quotes; }
                     Text { text: "Стиль редактирования"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
                     HorizontalLayout {
                         spacing: 8px;
-                        SettingsAction { label: "Исправление ошибок"; clicked => { root.set_prompt_preset(0); } }
-                        SettingsAction { label: "Кратко"; clicked => { root.set_prompt_preset(1); } }
-                        SettingsAction { label: "Деловой стиль"; clicked => { root.set_prompt_preset(2); } }
+                        SettingsAction { label: "Исправление ошибок"; clicked => { root.set_prompt_preset(0); root.show-prompt = true; } }
+                        SettingsAction { label: "Кратко"; clicked => { root.set_prompt_preset(1); root.show-prompt = true; } }
+                        SettingsAction { label: "Деловой стиль"; clicked => { root.set_prompt_preset(2); root.show-prompt = true; } }
                     }
-                    Text { text: "Инструкция для модели"; color: SettingsColors.secondary; }
-                    TextEdit { text <=> root.ai_prompt; height: 88px; wrap: word-wrap; }
+                    SettingsAction { label: root.show-prompt ? "Скрыть инструкцию" : "Изменить инструкцию модели";
+                        clicked => { root.show-prompt = !root.show-prompt; } }
+                    if root.show-prompt : TextEdit { text <=> root.ai_prompt; height: 88px; wrap: word-wrap; }
+                    }
                 }
 
                 // ==========================================
@@ -726,10 +950,16 @@ export component SettingsWindow inherits Window {
                             Text { text: "Здесь же доступны импорт и экспорт."; wrap: word-wrap; color: SettingsColors.muted; vertical-alignment: center; horizontal-stretch: 1; }
                         }
                     }
-                    Text { text: "Список имён и терминов"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
+                    CheckBox { text: "Автоматически исправлять слова по словарю"; checked <=> root.fix_terms_by_rules; }
+                    SettingsAction {
+                        label: root.show-list ? "Свернуть список" : "Массовый ввод имён и терминов";
+                        clicked => { root.show-list = !root.show-list; }
+                    }
+                    if root.show-list : VerticalLayout {
+                    spacing: 10px;
                     Text { text: "Введите по одному названию в строке. Можно задать замену, например «молви флоу => Molvi Flow»."; color: SettingsColors.secondary; wrap: word-wrap; }
                     TextEdit { text <=> root.vocabulary_text; height: 140px; wrap: word-wrap; }
-                    CheckBox { text: "Автоматически исправлять слова по словарю"; checked <=> root.fix_terms_by_rules; }
+                    }
                 }
 
                 // ==========================================
@@ -778,78 +1008,105 @@ export component SettingsWindow inherits Window {
                 // ==========================================
                 // TAB 6: DATA & PRIVACY
                 // ==========================================
-                if root.active_tab == 6 : VerticalLayout {
-                    alignment: start;
+                if root.active-tab == 12 : VerticalLayout {
                     spacing: 14px;
                     HorizontalLayout {
-                        spacing: 8px;
-                        SettingsAction { label: "Живые субтитры"; clicked => { root.open_captions(); } }
-                        SettingsAction { label: "Озвучивание текста"; clicked => { root.open_speech(); } }
-                        SettingsAction { label: "Встречи"; clicked => { root.open_meeting(); } }
+                        spacing: 8px; height: 40px;
+                        for choice[i] in ["Микрофон", "Заметки", "Файлы"] : SettingsAction {
+                            label: choice; enabled: !root.phone-running;
+                            selected: i == 0 ? root.phone-kind == 6 : i == 1 ? root.phone-notes : root.phone-files;
+                            clicked => { if !self.selected { root.phone-kind = [6, 0, 2][i]; } }
+                        }
                     }
-                    Text { text: "Обмен с Android"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
+                    if root.phone-files : HorizontalLayout {
+                        spacing: 8px; height: 36px;
+                        for direction[i] in ["С телефона", "На телефон"] : SettingsAction {
+                            label: direction; enabled: !root.phone-running;
+                            selected: i == 0 ? root.phone-kind < 4 : root.phone-kind >= 4;
+                            clicked => { if !self.selected { root.phone-kind += i == 0 ? -2 : 2; } }
+                        }
+                    }
+                    if root.phone-kind != 6 : HorizontalLayout {
+                        spacing: 8px; height: 36px;
+                        for item[i] in ["Текст", "Запись"] : SettingsAction {
+                            label: root.phone-files ? ["Словарь", "Сценарий"][i] : item;
+                            enabled: !root.phone-running;
+                            selected: root.phone-kind == i || root.phone-kind == i + 2 || root.phone-kind == i + 4;
+                            clicked => { root.phone-kind = (root.phone-notes ? 0 : root.phone-kind < 4 ? 2 : 4) + i; }
+                        }
+                    }
                     SettingsCard {
-                        Text { text: "Оба устройства должны быть в одной домашней сети. Код даёт доступ к выбранной операции. При уходе с вкладки обмен остановится."; color: SettingsColors.muted; wrap: word-wrap; }
+                        Text { text: root.phone-kind == 6 ? "Телефон как микрофон" : root.phone-notes ? "Получить заметку" : "Обмен файлами JSON";
+                            font-size: 18px; font-weight: 650; color: SettingsColors.text; }
+                        Text { text: root.phone-hints[root.phone-kind]; wrap: word-wrap; color: SettingsColors.secondary; font-size: 14px; }
+                        if root.phone-files && root.phone-kind < 4 : Text { text: "Файл сохранится на ПК. Импорт запускается отдельно."; color: SettingsColors.secondary; wrap: word-wrap; }
+                        if !root.phone-running : Text { text: "Подключите оба устройства к одной сети. Введите код с компьютера на телефоне."; wrap: word-wrap; color: SettingsColors.muted; }
+                        if root.phone-code != "" : LineEdit {
+                            text: root.phone-code; read-only: true; accessible-label: "Одноразовый код"; font-size: 15px;
+                        }
+                        if root.phone-status != "" : Text { text: root.phone-status; color: SettingsColors.secondary; wrap: char-wrap; }
+                        if !root.phone-running && (root.phone-address-open || root.phone-address == "") : SettingsField {
+                            label: "IPv4 этого компьютера";
+                            LineEdit { width: 194px; text <=> root.phone-address; placeholder-text: "192.168.1.10"; edited => { root.phone-address-open = true; } }
+                        }
                         HorizontalLayout {
                             spacing: 8px;
-                            ComboBox {
-                                enabled: !root.phone-running;
-                                model: ["Принять заметку", "Распознать запись на ПК", "Принять файл словаря", "Принять файл сценария", "Отправить словарь", "Отправить сценарий", "Телефон как микрофон"];
-                                current-index <=> root.phone-kind;
+                            if !root.phone-running && (root.phone-address-open || root.phone-address != "") : SettingsAction {
+                                label: root.phone-address-open ? "Скрыть адрес" : "Адрес ПК";
+                                clicked => { root.phone-address-open = !root.phone-address-open; }
                             }
-                            LineEdit { enabled: !root.phone-running; text <=> root.phone-address; placeholder-text: "IPv4 этого ПК"; }
-                            SettingsAction { label: root.phone-stopping ? "Прервать" : root.phone-running ? "Остановить" : "Подключить"; clicked => {root.phone-transfer();} }
-                        }
-                        if root.phone-kind == 6 : Text {
-                            text: "На телефоне откройте «Обмен с ПК → Телефон как микрофон». Звук поступает в реальном времени до 15 минут. Распознавание на ПК без облака и сохранения аудио.";
-                            color: SettingsColors.secondary; wrap: word-wrap;
-                        }
-                        if root.phone-code != "" : Text { text: root.phone-code; font-family: "Consolas"; font-size: 15px; color: SettingsColors.accent; wrap: char-wrap; }
-                        if root.phone-status != "" : Text { text: root.phone-status; color: SettingsColors.secondary; wrap: char-wrap; }
-                        if root.phone-received != "" : VerticalLayout {
-                            spacing: 6px;
-                            TextEdit { text: root.phone-received; read-only: true; height: 100px; wrap: word-wrap; }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                SettingsAction { label: "Заменить последний результат"; enabled: !root.phone-running; primary: true; clicked => {root.phone-accept();} }
-                                SettingsAction { label: "Забыть"; enabled: !root.phone-running; clicked => {root.phone-received = "";} }
+                            Rectangle { horizontal-stretch: 1; }
+                            SettingsAction {
+                                primary: true; label: root.phone-stopping ? "Прервать" : root.phone-running ? "Остановить" : "Показать код";
+                                enabled: root.phone-running || (root.phone-address != "" && (root.phone-files || root.phone-received == ""));
+                                clicked => { root.phone-transfer(); }
                             }
                         }
                     }
-                    SettingsCard {
-                        Text { text: "Недавний звук компьютера · Audio Rewind"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
+                    if root.phone-received != "" : SettingsCard {
+                        Text { text: "Текст с телефона"; color: SettingsColors.text; font-size: 16px; font-weight: 600; }
+                        TextEdit { text: root.phone-received; read-only: true; height: 86px; font-size: 16px; wrap: word-wrap; }
                         HorizontalLayout {
-                            spacing: 10px;
-                            CheckBox { text: "Запоминать последние"; checked <=> root.rewind_enabled; }
-                            SpinBox { width: 100px; minimum: 5; maximum: 120; value <=> root.rewind_seconds; }
-                            Text { text: "секунд"; color: SettingsColors.text; vertical-alignment: center; horizontal-stretch: 1; }
+                            spacing: 8px;
+                            SettingsAction { label: "Забыть"; enabled: !root.phone-running; clicked => {root.phone-received = "";} }
+                            SettingsAction { label: "Заменить последнюю диктовку"; enabled: !root.phone-running; primary: true; clicked => {root.phone-accept();} }
                         }
-                        Text { text: "Alt + R распознаёт этот фрагмент. При облачной обработке звук получит провайдер. Буфер хранится в памяти и очищается при выключении функции."; wrap: word-wrap; color: SettingsColors.secondary; }
+                    }
+                }
+                if root.active-tab == 13 : VerticalLayout {
+                    spacing: 14px;
+                    SettingsCard {
+                        Text { text: "Звук компьютера"; color: SettingsColors.text; font-size: 18px; font-weight: 650; }
+                        Text { text: "Пропустили фразу в видео или звонке? Нажмите Alt + R, чтобы распознать недавний звук."; wrap: word-wrap; color: SettingsColors.secondary; font-size: 14px; }
+                        CheckBox { text: "Запоминать звук в оперативной памяти"; checked <=> root.rewind_enabled; }
+                        if root.rewind-enabled : SettingsField {
+                            label: "Длина фрагмента, секунд";
+                            SpinBox { width: 136px; minimum: 5; maximum: 120; value <=> root.rewind_seconds; }
+                        }
+                        Text { text: "После выключения буфер очищается. При облачном распознавании выбранный фрагмент получит провайдер."; wrap: word-wrap; color: SettingsColors.secondary; }
                         Text { text: root.rewind_status; wrap: word-wrap; color: SettingsColors.muted; }
+                    }
+                }
+                if root.active-tab == 6 : VerticalLayout {
+                    spacing: 14px;
+                    SettingsCard {
+                        Text { text: "История диктовок"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
+                        CheckBox { text: "Сохранять историю на этом компьютере"; checked <=> root.history_enabled; }
+                        Text { text: root.history-enabled ? "Сохраняется только текст и сведения о диктовке." : "Ранее сохранённые записи останутся в истории."; wrap: word-wrap; color: SettingsColors.secondary; }
+                        if root.history-enabled : SettingsField {
+                            label: "Срок хранения в днях (0 — бессрочно)";
+                            LineEdit { width: 100px; text <=> root.retention_days; }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            SettingsAction { label: "Очистить историю…"; clicked => { root.clear_all_history(); } }
+                        }
                     }
                     SettingsCard {
                         Text { text: "Конфиденциальность"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
                         SettingsAction { label: "Контекст окна и разрешения"; clicked => { root.open_context(); } }
                         CheckBox { text: "Передавать словарь модели при улучшении текста"; checked <=> root.pass_vocab_to_llm; }
-                        Text { text: "Облачная модель может получить и те термины, которые вы не произносили. Локальные замены работают независимо."; color: SettingsColors.muted; wrap: word-wrap; }
-                    }
-                    SettingsCard {
-                        Text { text: "История диктовок"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
-                        CheckBox { text: "Сохранять историю на этом компьютере"; checked <=> root.history_enabled; }
-                        Text { text: "Аудиозаписи не сохраняются на диск."; color: SettingsColors.secondary; }
-                        SettingsField {
-                            label: "Срок хранения в днях (0 — бессрочно)";
-                            LineEdit { width: 100px; text <=> root.retention_days; }
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            SettingsAction { label: "Открыть историю"; clicked => { root.open_history(); } }
-                            SettingsAction { label: "Очистить историю…"; clicked => { root.clear_all_history(); } }
-                        }
-                    }
-                    HorizontalLayout {
-                        alignment: end;
-                        SettingsAction { label: "Сбросить все настройки…"; clicked => { root.reset_settings(); } }
+                        if root.pass-vocab-to-llm : Text { text: "В запрос могут попасть слова, которых вы не произносили."; color: SettingsColors.muted; wrap: word-wrap; }
                     }
                 }
 
@@ -954,9 +1211,8 @@ export component SettingsWindow inherits Window {
                 }
             }
 
-            Rectangle { height: 1px; background: SettingsColors.border; }
-            HorizontalLayout {
-                height: 60px;
+            if root.form-page || root.settings-status != "" : HorizontalLayout {
+                min-height: 48px; padding-bottom: 6px;
                 padding-left: 28px;
                 padding-right: 28px;
                 spacing: 16px;
@@ -969,15 +1225,15 @@ export component SettingsWindow inherits Window {
                     wrap: word-wrap;
                     horizontal-stretch: 1;
                 }
-                Rectangle {
+                if root.form-page : Rectangle {
                     width: 132px;
                     SettingsAction {
                         width: parent.width;
                         height: 36px;
                         y: (parent.height - self.height) / 2;
-                        label: root.active_tab == 9 ? "Настроить" : "Сохранить";
+                        label: "Сохранить";
                         primary: true;
-                        clicked => { if root.active_tab == 9 {root.active_tab = 0;} else {root.save_all_settings();} }
+                        clicked => { root.save_all_settings(); }
                     }
                 }
             }

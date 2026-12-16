@@ -8,6 +8,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($SigningThumbprint) {
+    & "$PSScriptRoot/authenticode.ps1" -Check -Thumbprint $SigningThumbprint | Out-Null
+}
 $root = Split-Path -Parent $PSScriptRoot
 $package = (Resolve-Path -LiteralPath $PackageDir).Path
 $zips = @(Get-ChildItem -LiteralPath $package -File -Filter 'MolviFlow-*-windows-x64.zip')

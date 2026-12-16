@@ -22,11 +22,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.molviflow.engine.Endpoint
 import com.molviflow.engine.SttMode
 import kotlinx.coroutines.delay
 import java.text.DateFormat
@@ -53,7 +51,7 @@ open class MolviActivity : ComponentActivity() {
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             }
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = if (watch) darkColorScheme() else phoneColors) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     MolviScreen(model, state, watch, incoming, mayReplace) { text ->
                         setResult(Activity.RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, text))
@@ -83,8 +81,17 @@ private fun MolviScreen(
     var page by rememberSaveable { mutableStateOf("home") }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var draft by rememberSaveable { mutableStateOf(incoming) }
-    var editing by rememberSaveable(selectedId) { mutableStateOf(false) }
-    var edited by rememberSaveable(selectedId) { mutableStateOf("") }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var edited by rememberSaveable { mutableStateOf("") }
+    var previousText by rememberSaveable { mutableStateOf("") }
+    var suggested by remember(selectedId) { mutableStateOf<Correction?>(null) }
+    var showOriginal by rememberSaveable(selectedId) { mutableStateOf(false) }
+    fun beginEdit(entry: Note) {
+        selectedId = entry.id
+        previousText = entry.text.ifBlank { entry.raw }
+        edited = previousText
+        editing = true
+    }
     var discardEdits by remember { mutableStateOf(false) }
     var pendingPolish by rememberSaveable { mutableStateOf(false) }
     var pendingPc by rememberSaveable { mutableStateOf(false) }
@@ -100,133 +107,264 @@ private fun MolviScreen(
             model.startRecording(watch, polish, pc)
         else permission.launch(Manifest.permission.RECORD_AUDIO)
     }
-    fun back() {
-        if (editing) { discardEdits = true; return }
-        if (page == "pc") model.stopPhoneMic()
-        if (page != "pc") selectedId = null
-        page = "home"
+    var targetPage by remember { mutableStateOf<String?>(null) }
+    var settingsDirty by remember { mutableStateOf(false) }
+    var section by rememberSaveable { mutableStateOf<SettingArea?>(null) }
+    var editorSession by rememberSaveable { mutableIntStateOf(0) }
+    fun openSection(area: SettingArea) {
+        // Never restore a discarded settings draft when reopening the same list item.
+        editorSession++
+        section = area
     }
-    BackHandler(page != "home" || selectedId != null) { back() }
+    var modePrompt by remember { mutableStateOf<String?>(null) }
+    var composing by rememberSaveable { mutableStateOf(incoming.isNotBlank()) }
+    fun navigate(target: String) {
+        if (state.recording) return
+        if (editing && edited != previousText) { discardEdits = true; return }
+        editing = false
+        if ((page == "pc" && state.exchanging) || (page == "settings" && settingsDirty)) {
+            targetPage = target
+            return
+        }
+        if (page != "pc" && target != "pc") selectedId = null
+        section = null
+        if (target == "pc") model.enterExchange()
+        page = target
+    }
+    fun goBack() = navigate(if (page == "settings" && section != null) "settings" else "home")
+    BackHandler((page != "home" || selectedId != null) && !state.recording) { goBack() }
+    targetPage?.let { destination ->
+        if (page == "settings") AlertDialog(onDismissRequest = { targetPage = null },
+            title = { Text("Выйти без сохранения настроек?") },
+            confirmButton = { TextButton(onClick = {
+                settingsDirty = false
+                targetPage = null
+                navigate(destination)
+            }) { Text("Не сохранять") } },
+            dismissButton = { TextButton(onClick = { targetPage = null }) { Text("Остаться") } })
+        else AlertDialog(onDismissRequest = { targetPage = null },
+            title = { Text("Завершить связь с ПК?") },
+            text = { Text(if (state.liveMic) "Микрофон будет выключен." else "Передача будет остановлена.") },
+            confirmButton = { TextButton(onClick = {
+                if (state.liveMic) model.stopPhoneMic() else if (state.exchanging) model.cancelExchange()
+                targetPage = null
+                page = destination
+            }) { Text("Остановить и выйти") } },
+            dismissButton = { TextButton(onClick = { targetPage = null }) { Text("Остаться") } })
+    }
+    modePrompt?.let { action ->
+        val pc = action == "pc"
+        AlertDialog(onDismissRequest = { modePrompt = null },
+            title = { Text(if (pc) "Запись для ПК" else "Диктовать и улучшить онлайн") },
+            text = { Text(if (pc) "До двух минут. Без обработки на телефоне. Аудио хранится до удаления заметки."
+                else "Текст получит сервис улучшения." + if (state.settings.mode == SttMode.ONLINE) " Аудио получит сервис распознавания." else "") },
+            confirmButton = { TextButton(onClick = { modePrompt = null; record(!pc, pc) }) { Text("Записать") } },
+            dismissButton = { TextButton(onClick = { modePrompt = null }) { Text("Отмена") } })
+    }
     val note = state.notes.firstOrNull { it.id == selectedId }
     val contentPadding = if (watch) PaddingValues(horizontal = 28.dp, vertical = 40.dp) else PaddingValues(16.dp)
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().systemBarsPadding(),
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item {
-            Text(if (watch) "Молви · часы" else "Молви", style = MaterialTheme.typography.titleLarge)
-            if (page != "home" || selectedId != null) TextButton(onClick = { back() }) { Text("← Назад") }
+    val historyScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val detailScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val history = !watch && page == "home" && note == null
+    val newest = state.notes.firstOrNull()?.created
+    var lastCreated by rememberSaveable { mutableStateOf(newest) }
+    LaunchedEffect(page, section, selectedId, state.recording, newest, composing, if (watch) state.message else null) {
+        if (!history) detailScroll.scrollToItem(0)
+        else if (state.recording || composing || (newest ?: 0L) > (lastCreated ?: Long.MAX_VALUE))
+            historyScroll.scrollToItem(0)
+        lastCreated = newest
+    }
+    suggested?.let { rule ->
+        if (note != null && note.text == edited) {
+            val existing = state.corrections[rule.from.lowercase()]
+            AlertDialog(onDismissRequest = { suggested = null },
+                title = { Text(if (existing == null) "Запомнить замену?" else "Изменить замену?") },
+                text = {
+                    Text("«" + rule.from + "» → «" + rule.to + "»" +
+                        (existing?.let { "\nСейчас в словаре — «$it»." } ?: "") +
+                        "\nПрименять к новым диктовкам на этом устройстве. Словарь хранится отдельно от заметок.")
+                },
+                confirmButton = { TextButton(onClick = {
+                    model.rememberCorrection(note.id, edited, rule)
+                    suggested = null
+                }) { Text("Запомнить") } },
+                dismissButton = { TextButton(onClick = { suggested = null }) { Text("Пропустить") } })
         }
-        if (state.message.isNotBlank()) item {
-            Text(state.message, color = MaterialTheme.colorScheme.tertiary)
-            TextButton(onClick = { model.message("") }) { Text("Понятно") }
-        }
-        when {
-            !watch && page == "pc" -> item { PcExchangePanel(model, state, note) }
-            page == "settings" -> item { SettingsPanel(model, state) }
-            note != null -> {
-                item {
-                    Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(note.created)))
-                    Text(statusLabel(note.status), color = MaterialTheme.colorScheme.primary)
-                    if (note.error.isNotEmpty()) Text(note.error, color = MaterialTheme.colorScheme.error)
+    }
+    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+        LazyColumn(
+            state = if (history) historyScroll else detailScroll,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                if (watch) Text("Молви · часы", style = MaterialTheme.typography.titleLarge)
+                else PhoneBrand {
+                    if (page == "home" && note == null) RecordingOptions(
+                        enabled = !state.recording && !state.exchanging, add = { composing = true },
+                        polish = { modePrompt = "polish" }, forPc = { modePrompt = "pc" })
                 }
-                item {
-                    if (editing) {
-                        OutlinedTextField(edited, { edited = it.take(30000) }, modifier = Modifier.fillMaxWidth(), label = { Text("Текст заметки") })
-                        Button(onClick = {
-                            val snapshot = edited
-                            model.saveEdited(note.id, snapshot) { if (edited == snapshot) editing = false }
-                        }, enabled = edited.isNotBlank()) { Text("Сохранить правки") }
-                    } else {
-                        SelectionContainer { Text(note.text.ifBlank { note.raw }.ifBlank {
-                            if (note.status.startsWith("PC_")) "Запись хранится на телефоне до удаления заметки" else "Аудиозапись ожидает обработки"
-                        }) }
-                        if (note.raw.isNotBlank() && note.status in setOf("READY", "ERROR", "TRANSCRIBED")) {
-                            TextButton(onClick = { edited = note.text.ifBlank { note.raw }; editing = true }) { Text("Редактировать") }
-                        }
-                    }
-                }
-                if (!watch && !editing && (note.hasRecording || note.text.isNotBlank() || note.raw.isNotBlank())) item {
-                    OutlinedButton(onClick = { model.enterExchange(); page = "pc" }, enabled = !state.recording, modifier = Modifier.fillMaxWidth()) {
-                        Text("Передать на ПК")
-                    }
-                }
-                if (note.raw.isNotBlank() && note.text != note.raw) item {
-                    Text("Исходное распознавание", style = MaterialTheme.typography.labelLarge)
-                    SelectionContainer { Text(note.raw) }
-                }
-                if (!editing && note.raw.isNotBlank()) {
-                    item {
-                        Button(onClick = { model.improve(note.id); selectedId = null }, modifier = Modifier.fillMaxWidth()) { Text("Улучшить · онлайн") }
-                        Text("Создаст новую версию и отправит исходный текст выбранной LLM", style = MaterialTheme.typography.bodySmall)
-                    }
-                    item {
-                        OutlinedButton(onClick = {
-                            val clipboard = context.getSystemService(ClipboardManager::class.java)
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Молви", note.text.ifBlank { note.raw }))
-                            model.message("Текст скопирован")
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Скопировать") }
-                        if (!watch) OutlinedButton(onClick = {
-                            context.startActivity(Intent.createChooser(model.shareIntent(note), "Отправить текст"))
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Поделиться") }
-                        if (mayReplace) Button(onClick = { replace(note.text.ifBlank { note.raw }) }, modifier = Modifier.fillMaxWidth()) { Text("Заменить выделение") }
-                    }
-                }
-                if (!editing && note.status in setOf("ERROR", "PENDING", "TRANSCRIBED")) item {
-                    OutlinedButton(onClick = { model.retry(note.id) }, modifier = Modifier.fillMaxWidth()) { Text("Повторить обработку") }
-                }
-                if (!editing && note.status in setOf("READY", "ERROR", "TRANSCRIBED", "PC_AUDIO", "PC_FAILED")) item {
-                    TextButton(onClick = { confirmDelete = note.id }, enabled = !state.exchanging) { Text("Удалить заметку") }
+                if (section != null || selectedId != null || (watch && page != "home")) {
+                    TextButton(onClick = { goBack() }) { Text(if (section == null) "Назад" else "‹ Настройки") }
                 }
             }
-            else -> {
-                item {
-                    Text(if (state.settings.mode == SttMode.LOCAL_GIGAAM) "STT: на устройстве · GigaAM" else "STT: онлайн · русский")
-                    TextButton(onClick = { page = "settings" }, enabled = !state.recording) { Text("Настройки") }
-                    if (!watch) TextButton(onClick = { model.enterExchange(); page = "pc" }, enabled = !state.recording) {
-                        Text(if (state.backupName == null) "Обмен с ПК" else "Сохранить файл с ПК")
-                    }
+            if (watch && state.message.isNotBlank()) item {
+                Text(state.message, color = MaterialTheme.colorScheme.tertiary)
+                TextButton(onClick = { model.message("") }) { Text("Понятно") }
+            }
+            when {
+                !watch && page == "pc" -> item { PcExchangePanel(model, state, note) }
+                page == "settings" -> item(key = "settings-$editorSession-$section") {
+                    SettingsPanel(model, state, watch, section, ::openSection, { settingsDirty = it })
                 }
-                item {
-                    if (state.recording) {
-                        var seconds by remember { mutableIntStateOf(0) }
-                        LaunchedEffect(Unit) { while (true) { delay(1000); seconds++ } }
-                        Button(onClick = model::stopRecording, modifier = Modifier.fillMaxWidth()) { Text("■ Стоп · ${seconds} с") }
-                        Text("При уходе с экрана запись завершится и сохранится", style = MaterialTheme.typography.bodySmall)
-                    } else {
-                        Button(onClick = { record(false) }, modifier = Modifier.fillMaxWidth()) { Text("● Диктовать") }
-                        OutlinedButton(onClick = { record(true) }, modifier = Modifier.fillMaxWidth()) { Text("Диктовать + улучшить") }
-                        Text(if (state.settings.mode == SttMode.ONLINE) "Аудио отправится STT-сервису. Улучшение отправляет текст LLM."
-                            else "Распознавание без сети. При улучшении текст отправится LLM.", style = MaterialTheme.typography.bodySmall)
-                        if (!watch) {
-                            OutlinedButton(onClick = { record(false, true) }, enabled = !state.exchanging, modifier = Modifier.fillMaxWidth()) {
-                                Text("Запись для ПК")
+                note != null -> {
+                    item {
+                        Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(note.created)))
+                        Text(statusLabel(note.status), color = MaterialTheme.colorScheme.primary)
+                        if (note.error.isNotEmpty()) Text(note.error, color = MaterialTheme.colorScheme.error)
+                    }
+                    item {
+                        if (editing) {
+                            OutlinedTextField(edited, { edited = it.take(30000) }, modifier = Modifier.fillMaxWidth(), label = { Text("Текст заметки") })
+                            Button(onClick = {
+                                val snapshot = edited
+                                val before = previousText
+                                model.saveEdited(note.id, before, snapshot) {
+                                    if (selectedId == note.id && editing && previousText == before) {
+                                        previousText = snapshot
+                                        if (edited == snapshot) {
+                                            editing = false
+                                            if (!watch) suggested = suggestCorrection(before, snapshot)?.takeUnless {
+                                                state.corrections[it.from.lowercase()] == it.to
+                                            }
+                                        }
+                                    }
+                                }
+                            }, enabled = edited.isNotBlank() && edited != previousText) { Text("Сохранить правку") }
+                            TextButton(onClick = { if (edited == previousText) editing = false else discardEdits = true }) { Text("Отмена") }
+                        } else {
+                            SelectionContainer { Text(note.text.ifBlank { note.raw }.ifBlank {
+                                if (note.status.startsWith("PC_")) "Запись хранится на телефоне до удаления заметки" else "Аудиозапись ожидает обработки"
+                            }) }
+                            if (note.canEdit) {
+                                TextButton(onClick = { beginEdit(note) }) { Text("Исправить") }
                             }
-                            Text("До 2 минут. Без облака и обработки на телефоне. Аудио хранится до удаления заметки.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
+                    if (!editing && note.raw.isNotBlank()) {
+                        item {
+                            OutlinedButton(onClick = {
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Молви", note.text.ifBlank { note.raw }))
+                                model.message("Текст скопирован")
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Скопировать") }
+                            if (!watch) OutlinedButton(onClick = {
+                                context.startActivity(Intent.createChooser(model.shareIntent(note), "Отправить текст"))
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Поделиться") }
+                            if (mayReplace) Button(onClick = { replace(note.text.ifBlank { note.raw }) }, modifier = Modifier.fillMaxWidth()) { Text("Заменить выделение") }
+                        }
+                    }
+                    if (!watch && !editing && (note.hasRecording || note.text.isNotBlank() || note.raw.isNotBlank())) item {
+                        OutlinedButton(onClick = { model.enterExchange(); page = "pc" }, enabled = !state.recording, modifier = Modifier.fillMaxWidth()) {
+                            Text("Передать на ПК")
+                        }
+                    }
+                    if (note.raw.isNotBlank() && (if (editing) edited else note.text) != note.raw) item {
+                        TextButton(onClick = { showOriginal = !showOriginal }) {
+                            Text(if (showOriginal) "Скрыть исходник" else "Показать исходник")
+                        }
+                        if (showOriginal) SelectionContainer { Text(note.raw) }
+                    }
+                    if (!editing && note.raw.isNotBlank()) item {
+                        Button(onClick = { model.improve(note.id); selectedId = null }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Улучшить исходник онлайн")
+                        }
+                        Text("Сервис получит исходный текст без правок. Результат появится в новой заметке.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!editing && note.status in setOf("ERROR", "PENDING", "TRANSCRIBED")) item {
+                        OutlinedButton(onClick = { model.retry(note.id) }, modifier = Modifier.fillMaxWidth()) { Text("Повторить обработку") }
+                    }
+                    if (!editing && note.status in setOf("READY", "ERROR", "TRANSCRIBED", "PC_AUDIO", "PC_FAILED")) item {
+                        TextButton(onClick = { confirmDelete = note.id }, enabled = !state.exchanging) { Text("Удалить заметку") }
+                    }
                 }
-                if (!watch || draft.isNotBlank()) item {
-                    OutlinedTextField(draft, { draft = it.take(30000) }, modifier = Modifier.fillMaxWidth(), label = { Text("Текст или новая заметка") })
-                    Button(onClick = {
-                        val snapshot = draft
-                        model.addText(snapshot) { if (draft == snapshot) draft = "" }
-                    }, enabled = draft.isNotBlank() && !state.recording) { Text("Сохранить текст") }
+                !watch -> {
+                    if (composing && !state.recording) item {
+                        OutlinedTextField(draft, { draft = it.take(30000) }, modifier = Modifier.fillMaxWidth(), label = { Text("Текст заметки") })
+                        Row {
+                            Button(onClick = {
+                                val snapshot = draft
+                                model.addText(snapshot) { if (draft == snapshot) { draft = ""; composing = false } }
+                            }, enabled = draft.isNotBlank()) { Text("Сохранить") }
+                            TextButton(onClick = { composing = false }) { Text("Свернуть") }
+                        }
+                    }
+                    item {
+                        PhoneRecorder(state, start = { record(false) }, stop = model::stopRecording,
+                            settings = { navigate("settings"); openSection(SettingArea.Recognition) },
+                            download = model::downloadModel, cancel = model::cancelDownload)
+                    }
+                    if (state.backupName != null) item {
+                        TextButton(onClick = { navigate("pc") }) { Text("Сохранить файл с ПК") }
+                    }
+                    if (!state.recording) items(state.notes, key = { it.id }) { entry ->
+                        PhoneNote(entry, entry.id == state.notes.first().id,
+                            open = { selectedId = entry.id },
+                            copy = {
+                                context.getSystemService(ClipboardManager::class.java)
+                                    .setPrimaryClip(ClipData.newPlainText("Молви", entry.text.ifBlank { entry.raw }))
+                                model.message("Текст скопирован")
+                            },
+                            edit = { beginEdit(entry) },
+                            share = { context.startActivity(Intent.createChooser(model.shareIntent(entry), "Отправить текст")) })
+                    }
                 }
-                item { Text("Заметки · ${state.notes.size}", style = MaterialTheme.typography.titleMedium) }
-                if (state.notes.isEmpty()) item { Text("Здесь появятся ваши записи. История хранится только на этом устройстве.") }
-                items(state.notes, key = { it.id }) { entry ->
-                    OutlinedButton(onClick = { selectedId = entry.id }, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text(entry.text.ifBlank { entry.raw }.ifBlank { "Голосовая заметка" }.take(90), maxLines = 3)
-                            Text(statusLabel(entry.status), style = MaterialTheme.typography.labelSmall)
+                else -> {
+                    item {
+                        Text(if (state.settings.mode == SttMode.LOCAL_GIGAAM) "STT: на устройстве · GigaAM" else "STT: онлайн · русский")
+                        TextButton(onClick = { page = "settings" }, enabled = !state.recording) { Text("Настройки") }
+                    }
+                    item {
+                        if (state.recording) {
+                            var seconds by remember { mutableIntStateOf(0) }
+                            LaunchedEffect(Unit) { while (true) { delay(1000); seconds++ } }
+                            Button(onClick = model::stopRecording, modifier = Modifier.fillMaxWidth()) { Text("■ Стоп · ${seconds} с") }
+                            Text("При уходе с экрана запись завершится и сохранится", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            Button(onClick = { record(false) }, modifier = Modifier.fillMaxWidth()) { Text("● Диктовать") }
+                            OutlinedButton(onClick = { record(true) }, modifier = Modifier.fillMaxWidth()) { Text("Диктовать + улучшить") }
+                            Text(if (state.settings.mode == SttMode.ONLINE) "Аудио отправится STT-сервису. Улучшение отправляет текст LLM."
+                                else "Распознавание без сети. При улучшении текст отправится LLM.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (draft.isNotBlank()) item {
+                        OutlinedTextField(draft, { draft = it.take(30000) }, modifier = Modifier.fillMaxWidth(), label = { Text("Текст или новая заметка") })
+                        Button(onClick = {
+                            val snapshot = draft
+                            model.addText(snapshot) { if (draft == snapshot) draft = "" }
+                        }, enabled = draft.isNotBlank() && !state.recording) { Text("Сохранить текст") }
+                    }
+                    item { Text("Заметки · ${state.notes.size}", style = MaterialTheme.typography.titleMedium) }
+                    if (state.notes.isEmpty()) item { Text("Здесь появятся ваши записи. История хранится только на этом устройстве.") }
+                    items(state.notes, key = { it.id }) { entry ->
+                        OutlinedButton(onClick = { selectedId = entry.id }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(entry.text.ifBlank { entry.raw }.ifBlank { "Голосовая заметка" }.take(90), maxLines = 3)
+                                Text(statusLabel(entry.status), style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
             }
+            item { Spacer(Modifier.height(if (watch) 20.dp else 8.dp)) }
         }
-        item { Spacer(Modifier.height(if (watch) 20.dp else 8.dp)) }
+        if (!watch && state.message.isNotBlank()) {
+            Snackbar(action = { TextButton(onClick = { model.message("") }) { Text("Понятно") } }) {
+                Text(state.message)
+            }
+        }
+        if (!watch && note == null) PhoneNavigation(page, !state.recording) { navigate(it) }
     }
     if (discardEdits) AlertDialog(onDismissRequest = { discardEdits = false },
         title = { Text("Отменить несохранённые правки?") },
@@ -240,57 +378,7 @@ private fun MolviScreen(
     }
 }
 
-@Composable
-private fun SettingsPanel(model: MolviViewModel, state: UiState) {
-    var mode by rememberSaveable { mutableStateOf(state.settings.mode) }
-    var sttUrl by rememberSaveable { mutableStateOf(state.settings.stt.baseUrl) }
-    var sttModel by rememberSaveable { mutableStateOf(state.settings.stt.model) }
-    var llmUrl by rememberSaveable { mutableStateOf(state.settings.llm.baseUrl) }
-    var llmModel by rememberSaveable { mutableStateOf(state.settings.llm.model) }
-    // Secrets are deliberately NOT rememberSaveable: never enter saved-state bundles.
-    var sttKey by remember { mutableStateOf("") }
-    var llmKey by remember { mutableStateOf("") }
-    var clearStt by remember { mutableStateOf(false) }
-    var clearLlm by remember { mutableStateOf(false) }
-    var confirmDownload by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Распознавание", style = MaterialTheme.typography.titleMedium)
-        FilterChip(selected = mode == SttMode.LOCAL_GIGAAM, onClick = { mode = SttMode.LOCAL_GIGAAM }, label = { Text("На устройстве · GigaAM") })
-        FilterChip(selected = mode == SttMode.ONLINE, onClick = { mode = SttMode.ONLINE }, label = { Text("Онлайн") })
-        Text("Язык: русский. Автоматического перехода в облако нет.")
-        Text(if (state.modelInstalled) "Файлы GigaAM установлены; SHA-256 проверяется перед распознаванием" else "GigaAM не установлена · 215 МиБ")
-        state.modelProgress?.let { percent ->
-            LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
-            Text("Установка модели: $percent%")
-            TextButton(onClick = model::cancelDownload) { Text("Отменить загрузку") }
-        } ?: OutlinedButton(onClick = { confirmDownload = true }) { Text("Скачать / проверить GigaAM") }
-        Text("На Watch 7 скорость, память и батарея требуют проверки на устройстве. Модель не загружается автоматически.", style = MaterialTheme.typography.bodySmall)
-        HorizontalDivider()
-        Text("Онлайн STT · OpenAI-совместимый API")
-        OutlinedTextField(sttUrl, { sttUrl = it; sttKey = ""; clearStt = false }, label = { Text("Базовый HTTPS URL STT") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(sttModel, { sttModel = it }, label = { Text("Модель STT") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(sttKey, { sttKey = it }, label = { Text("Новый ключ STT") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        Row { Checkbox(clearStt, { clearStt = it }); Text("Удалить ключ STT") }
-        HorizontalDivider()
-        Text("Улучшение текста · онлайн LLM")
-        OutlinedTextField(llmUrl, { llmUrl = it; llmKey = ""; clearLlm = false }, label = { Text("Базовый HTTPS URL LLM") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(llmModel, { llmModel = it }, label = { Text("Модель LLM") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(llmKey, { llmKey = it }, label = { Text("Новый ключ LLM") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        Row { Checkbox(clearLlm, { clearLlm = it }); Text("Удалить ключ LLM") }
-        Text("Пустое поле сохраняет ранее введённый ключ для этого адреса. При смене адреса старый ключ не передаётся новому сервису.", style = MaterialTheme.typography.bodySmall)
-        Button(onClick = {
-            model.saveSettings(AppSettings(mode, Endpoint(sttUrl, sttModel), Endpoint(llmUrl, llmModel)), sttKey, llmKey, clearStt, clearLlm)
-            sttKey = ""; llmKey = ""
-        }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить настройки") }
-        Text("Заметки не синхронизируются. Аудио хранится временно до успешной обработки; при ошибке — до повтора или удаления заметки.", style = MaterialTheme.typography.bodySmall)
-    }
-    if (confirmDownload) AlertDialog(onDismissRequest = { confirmDownload = false },
-        title = { Text("Скачать GigaAM?") }, text = { Text("Будет загружено около 215 МиБ с GitHub по сети. Файлы проверяются по SHA-256. Желательно Wi-Fi и зарядка.") },
-        confirmButton = { TextButton(onClick = { confirmDownload = false; model.downloadModel() }) { Text("Скачать") } },
-        dismissButton = { TextButton(onClick = { confirmDownload = false }) { Text("Отмена") } })
-}
-
-private fun statusLabel(status: String) = when (status) {
+internal fun statusLabel(status: String) = when (status) {
     "PC_RECORDING" -> "Запись для ПК"
     "PC_AUDIO" -> "Аудио для ПК"
     "PC_FAILED" -> "Запись для ПК прервана"

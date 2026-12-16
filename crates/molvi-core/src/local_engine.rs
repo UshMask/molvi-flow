@@ -32,6 +32,7 @@ pub struct LocalEngine {
 }
 
 struct LoadedModel {
+    lm: Option<crate::speech_quality::LanguageModel>,
     speech: crate::vad::VoiceActivityDetector,
     model: LocalAsrModel,
     requested_device: LocalDevice,
@@ -325,8 +326,11 @@ impl LocalEngine {
         tracing::info!("Loading GigaAM ONNX model: {:?}", self.model_path);
 
         // Parse vocabulary
-        let vocab_content = std::fs::read_to_string(&self.vocab_path)?;
-        let vocab = parse_vocab(&vocab_content);
+        let vocab = if self.model == LocalAsrModel::V4Rnnt {
+            crate::ctc::sentence_pieces(&std::fs::read(&self.vocab_path)?)?
+        } else {
+            parse_vocab(&std::fs::read_to_string(&self.vocab_path)?)
+        };
 
         // Initialize (or reuse) the single process-wide ORT environment.
         let env = crate::ort_runtime::shared_environment()
@@ -364,7 +368,10 @@ impl LocalEngine {
         };
         let build = |directml| -> Result<_> {
             let session = build_session(&self.model_path, directml)?;
-            let preprocessor = if self.model == LocalAsrModel::GigaAmV4 {
+            let preprocessor = if matches!(
+                self.model,
+                LocalAsrModel::GigaAmV4 | LocalAsrModel::V4Fp32 | LocalAsrModel::V4Rnnt
+            ) {
                 Some(build_session(
                     &self.model_path.with_file_name(V4_PREPROCESSOR),
                     directml && !hybrid,
@@ -372,7 +379,12 @@ impl LocalEngine {
             } else {
                 None
             };
-            let decoder = if self.model == LocalAsrModel::MultilingualV2 {
+            let decoder = if self.model == LocalAsrModel::V4Rnnt {
+                Some(build_session(
+                    &self.model_path.with_file_name("v4_rnnt_advance.onnx"),
+                    directml && !hybrid,
+                )?)
+            } else if self.model == LocalAsrModel::MultilingualV2 {
                 Some(build_session(
                     &self.model_path.with_file_name(MULTILINGUAL_DECODER),
                     directml && !hybrid,
@@ -397,8 +409,13 @@ impl LocalEngine {
             // The pinned v4 INT8 graph has CPU-only nodes in this ORT build.
             // Do not pay for a failed strict session on every cold start.
             // Explicit DirectML above is still strict and reports the failure.
-            LocalDevice::Auto if self.model == LocalAsrModel::GigaAmV4 => {
-                (build(false)?, "CPU (Auto, GigaAM v4 INT8)".into())
+            LocalDevice::Auto
+                if matches!(
+                    self.model,
+                    LocalAsrModel::GigaAmV4 | LocalAsrModel::V4Fp32 | LocalAsrModel::V4Rnnt
+                ) =>
+            {
+                (build(false)?, format!("CPU (Auto, {})", self.model.label()))
             }
             LocalDevice::Auto => match build(true) {
                 Ok(session) => (session, "DirectML (CPU fallback disabled)".into()),
@@ -413,6 +430,7 @@ impl LocalEngine {
         };
         tracing::info!("GigaAM execution provider: {provider}");
         *guard = Some(LoadedModel {
+            lm: None,
             speech: crate::vad::VoiceActivityDetector::auto(),
             model: self.model,
             session,
@@ -438,27 +456,74 @@ impl LocalEngine {
     pub fn transcribe_samples_with_language(
         &self,
         samples: &[f32],
+        device: crate::LocalDevice,
+        language: &str,
+    ) -> Result<String> {
+        self.transcribe_final(samples, device, language, None)
+    }
+    pub fn transcribe_final(
+        &self,
+        samples: &[f32],
         device: LocalDevice,
         language: &str,
+        terms: Option<&str>,
+    ) -> Result<String> {
+        self.transcribe_options(
+            samples,
+            device,
+            language,
+            crate::FinalOptions {
+                terms,
+                ..Default::default()
+            },
+        )
+    }
+    pub fn transcribe_options(
+        &self,
+        samples: &[f32],
+        device: LocalDevice,
+        language: &str,
+        options: crate::FinalOptions<'_>,
     ) -> Result<String> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         self.load_if_needed(&mut guard, device)?;
         let loaded = guard.as_mut().ok_or_else(|| anyhow!("Model not loaded"))?;
 
+        let ctc = matches!(self.model, LocalAsrModel::GigaAmV4 | LocalAsrModel::V4Fp32);
+        let lm_path = options.kenlm.filter(|_| ctc);
+        if let Some(path) = lm_path {
+            crate::speech_quality::LanguageModel::prepare(&mut loaded.lm, path)?;
+        }
+        let terms = options.terms.or(lm_path.map(|_| ""));
         recognize_windows(samples, |chunk| {
+            let clean = options
+                .denoise
+                .then(|| crate::speech_quality::denoise(chunk));
+            let chunk = clean.as_deref().unwrap_or(chunk);
             // The same speech gate protects live drafts and final dictation.
             let chunk = loaded.speech.speech_slice(chunk);
             if chunk.is_empty() {
                 return Ok(String::new());
             }
-            loaded.recognize_chunk(chunk, local_asr_language_index(language))
+            loaded.recognize_chunk(
+                chunk,
+                local_asr_language_index(language),
+                terms,
+                lm_path.is_some(),
+            )
         })
     }
 }
 
 impl LoadedModel {
     /// Recognizes a single audio chunk (up to 25 seconds)
-    fn recognize_chunk(&mut self, samples: &[f32], language: usize) -> Result<String> {
+    fn recognize_chunk(
+        &mut self,
+        samples: &[f32],
+        language: usize,
+        terms: Option<&str>,
+        use_lm: bool,
+    ) -> Result<String> {
         if let Some(preprocessor) = &mut self.preprocessor {
             let signal =
                 Tensor::from_array(([1, samples.len()], samples.to_vec().into_boxed_slice()))?;
@@ -469,7 +534,16 @@ impl LoadedModel {
                 &features["features"],
                 &features["feature_lengths"],
             ])?;
-            return decode_ctc(&outputs, &self.vocab, self.model);
+            if let Some(decoder) = &mut self.decoder {
+                return decode_rnnt(decoder, &outputs, &self.vocab);
+            }
+            return decode_ctc(
+                &outputs,
+                &self.vocab,
+                self.model,
+                terms,
+                if use_lm { self.lm.as_ref() } else { None },
+            );
         }
         let mut padded;
         let samples = if self.decoder.is_some() && samples.len() < SAMPLE_RATE {
@@ -501,41 +575,51 @@ impl LoadedModel {
             let outputs = self
                 .session
                 .run(ort::inputs![features, lengths, language_vector])?;
-            let decoded = decoder.run(ort::inputs![
-                "projected" => &outputs["head_outputs"],
-                "lengths" => &outputs["encoded_len"],
-            ])?;
-            let (shape, tokens) = decoded["tokens"].try_extract_tensor::<i64>()?;
-            anyhow::ensure!(
-                shape.len() == 3 && shape[1] == 2 && shape[2] == 1,
-                "Неожиданный выход декодера RNN-T: {shape:?}"
-            );
-            // The first of two heads produces punctuated, cased text.
-            let text: String = tokens
-                .iter()
-                .step_by(2)
-                .filter_map(|&id| {
-                    usize::try_from(id)
-                        .ok()
-                        .and_then(|id| self.vocab.get(&id))
-                        .filter(|token| token.as_str() != "<blk>")
-                        .map(String::as_str)
-                })
-                .collect();
-            return Ok(text.replace('▁', " ").trim().to_string());
+            return decode_rnnt(decoder, &outputs, &self.vocab);
         }
 
         let outputs = self.session.run(ort::inputs![features, lengths])?;
-        decode_ctc(&outputs, &self.vocab, self.model)
+        decode_ctc(&outputs, &self.vocab, self.model, None, None)
     }
+}
+
+fn decode_rnnt(
+    decoder: &mut Session,
+    outputs: &SessionOutputs<'_>,
+    vocab: &HashMap<usize, String>,
+) -> Result<String> {
+    let decoded = decoder.run(ort::inputs![
+        "projected" => &outputs["head_outputs"],
+        "lengths" => &outputs["encoded_len"],
+    ])?;
+    let (shape, tokens) = decoded["tokens"].try_extract_tensor::<i64>()?;
+    anyhow::ensure!(
+        shape.len() == 3 && shape[1] == 2 && shape[2] == 1,
+        "Неожиданный выход декодера RNN-T: {shape:?}"
+    );
+    // The first of two heads produces punctuated, cased text.
+    let text: String = tokens
+        .iter()
+        .step_by(2)
+        .filter_map(|&id| {
+            usize::try_from(id)
+                .ok()
+                .and_then(|id| vocab.get(&id))
+                .filter(|token| token.as_str() != "<blk>")
+                .map(String::as_str)
+        })
+        .collect();
+    Ok(text.replace('▁', " ").trim().to_string())
 }
 
 fn decode_ctc(
     outputs: &SessionOutputs<'_>,
     vocab: &HashMap<usize, String>,
     model: LocalAsrModel,
+    terms: Option<&str>,
+    lm: Option<&crate::speech_quality::LanguageModel>,
 ) -> Result<String> {
-    let v4 = model == LocalAsrModel::GigaAmV4;
+    let v4 = matches!(model, LocalAsrModel::GigaAmV4 | LocalAsrModel::V4Fp32);
     let tensor = if v4 {
         &outputs["log_probs"]
     } else {
@@ -554,9 +638,50 @@ fn decode_ctc(
     } else {
         (frames, BLANK_ID)
     };
+    anyhow::ensure!(blank < classes, "Invalid CTC blank");
+    if let Some(terms) = terms {
+        return crate::beam::decode_with_lm(
+            &logits[..frames * classes],
+            classes,
+            vocab,
+            blank,
+            terms,
+            lm,
+        );
+    }
     Ok(ctc_greedy_decode_with_blank(
         logits, frames, classes, vocab, blank,
     ))
+}
+
+// Last low-energy gap of at least 320 ms, with a preceding speech-like
+// signal. Continuous audio still uses the original overlapping windows.
+fn pause_cut(tail: &[f32]) -> Option<usize> {
+    const FRAME: usize = SAMPLE_RATE / 50;
+    let energy: Vec<_> = tail
+        .chunks_exact(FRAME)
+        .map(|s| s.iter().map(|x| x * x).sum::<f32>() / FRAME as f32)
+        .collect();
+    let peak = energy.iter().copied().fold(0., f32::max);
+    if peak < 1e-5 {
+        return None;
+    }
+    let threshold = (peak * 0.001).min(4e-6);
+    let mut run = 0;
+    let mut last = None;
+    let mut voiced = false;
+    for (i, &e) in energy.iter().enumerate() {
+        if e > threshold {
+            voiced |= e > threshold * 10.;
+            run = 0;
+        } else if voiced {
+            run += 1;
+            if run >= 16 {
+                last = Some((i + 1 - run / 2) * FRAME)
+            }
+        }
+    }
+    last
 }
 
 /// Recognition only: never apply text rules or an LLM here. The caller owns
@@ -576,16 +701,32 @@ fn recognize_windows(
     }
     let mut text = String::new();
     let mut offset = 0;
+    let mut overlap = false;
     while offset < samples.len() {
-        let end = (offset + window).min(samples.len());
+        let limit = (offset + window).min(samples.len());
+        let cut = if limit < samples.len() {
+            pause_cut(&samples[limit - 5 * SAMPLE_RATE..limit])
+                .map(|pos| limit - 5 * SAMPLE_RATE + pos)
+        } else {
+            None
+        };
+        let end = cut.unwrap_or(limit);
         if MelFrontend::frame_count(end - offset) > 0 {
             let piece = recognize(&samples[offset..end])?;
-            text = stitch_overlap(&text, &piece);
+            if overlap {
+                text = stitch_overlap(&text, &piece);
+            } else if !piece.is_empty() {
+                if !text.is_empty() {
+                    text.push(' ')
+                }
+                text.push_str(&piece);
+            }
         }
         if end == samples.len() {
             break;
         }
-        offset += step;
+        overlap = cut.is_none();
+        offset = cut.unwrap_or(offset + step);
     }
     Ok(text)
 }
@@ -615,6 +756,20 @@ fn megabytes(bytes: u64) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn pause_preserves_repeated_boundary_words() {
+        let mut audio = vec![0.1; 26 * SAMPLE_RATE];
+        audio[22 * SAMPLE_RATE..23 * SAMPLE_RATE].fill(0.);
+        let mut lengths = Vec::new();
+        let result = recognize_windows(&audio, |clip| {
+            lengths.push(clip.len());
+            Ok("да".into())
+        })
+        .unwrap();
+        assert_eq!(result, "да да");
+        assert_eq!(lengths, vec![360000, 56000]);
+        assert_eq!(pause_cut(&vec![0.1; 5 * SAMPLE_RATE]), None);
+    }
     #[test]
     fn recognition_preserves_fillers_quotes_and_raw_spelling() {
         let raw = "ну как бы \"тест\" эээ опен аи";

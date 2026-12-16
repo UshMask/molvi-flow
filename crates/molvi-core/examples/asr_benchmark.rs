@@ -134,59 +134,7 @@ fn load(path: &Path) -> Result<(Vec<Sample>, String)> {
     Ok((samples, manifest.vocabulary))
 }
 
-fn distance<T: PartialEq>(reference: &[T], actual: &[T]) -> usize {
-    let mut row: Vec<_> = (0..=actual.len()).collect();
-    for (i, expected) in reference.iter().enumerate() {
-        let mut previous = row[0];
-        row[0] = i + 1;
-        for (j, token) in actual.iter().enumerate() {
-            let substitution = previous + usize::from(expected != token);
-            previous = row[j + 1];
-            row[j + 1] = substitution.min(row[j] + 1).min(previous + 1);
-        }
-    }
-    row[actual.len()]
-}
-
-#[derive(Default)]
-struct Metrics {
-    words: usize,
-    word_errors: usize,
-    chars: usize,
-    char_errors: usize,
-}
-
-impl Metrics {
-    fn add(&mut self, reference: &str, text: &str) {
-        let expected = reference.to_lowercase();
-        let actual = text.to_lowercase();
-        let words = |s: &str| {
-            s.split(|c: char| !c.is_alphanumeric())
-                .filter(|w| !w.is_empty())
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        };
-        let chars = |s: &str| {
-            s.chars()
-                .filter(|c| c.is_alphanumeric())
-                .collect::<Vec<_>>()
-        };
-        let expected_words = words(&expected);
-        let expected_chars = chars(&expected);
-        self.words += expected_words.len();
-        self.chars += expected_chars.len();
-        self.word_errors += distance(&expected_words, &words(&actual));
-        self.char_errors += distance(&expected_chars, &chars(&actual));
-    }
-
-    fn result(&self) -> Value {
-        json!({"wer": self.word_errors as f64 / self.words as f64,
-            "cer": self.char_errors as f64 / self.chars as f64,
-            "word_errors":self.word_errors,"char_errors":self.char_errors,
-            "word_count":self.words,"char_count":self.chars})
-    }
-}
-
+use molvi_core::accuracy::Metrics;
 fn distribution(mut times: Vec<f64>) -> Value {
     times.sort_by(f64::total_cmp);
     let at = |percent: usize| times[(times.len() * percent).div_ceil(100) - 1];
@@ -369,6 +317,8 @@ fn main() -> Result<()> {
     let model = match args.next().as_deref().unwrap_or("v3") {
         "v3" => LocalAsrModel::GigaAmV3,
         "v4" => LocalAsrModel::GigaAmV4,
+        "v4-rnnt" => LocalAsrModel::V4Rnnt,
+        "v4-fp32" => LocalAsrModel::V4Fp32,
         "multilingual-v2" => LocalAsrModel::MultilingualV2,
         _ => anyhow::bail!("Unknown model"),
     };
@@ -424,6 +374,59 @@ fn main() -> Result<()> {
                 }
             }
         }
+        Some("--decoders" | "--quality") => {
+            let quality = mode.as_deref() == Some("--quality");
+            let path = args.next().unwrap_or_default();
+            let engine = LocalEngine::new()?.for_model(model);
+            engine.transcribe_samples_on(&samples[0].audio, LocalDevice::Cpu)?;
+            let mut modes = vec![("greedy", None)];
+            if matches!(model, LocalAsrModel::GigaAmV4 | LocalAsrModel::V4Fp32) {
+                modes.extend([("beam", Some("")), ("context", Some(vocabulary.as_str()))]);
+            }
+            if quality {
+                modes.push(("rnnoise", None));
+                if matches!(model, LocalAsrModel::GigaAmV4 | LocalAsrModel::V4Fp32) {
+                    modes.push(("kenlm", Some("")));
+                    modes.push(("context_kenlm", Some(vocabulary.as_str())));
+                    modes.push(("both", Some(vocabulary.as_str())));
+                }
+            }
+            for (label, terms) in modes {
+                let opts = molvi_core::FinalOptions {
+                    terms,
+                    kenlm: matches!(label, "kenlm" | "context_kenlm" | "both")
+                        .then_some(path.as_str()),
+                    denoise: matches!(label, "rnnoise" | "both"),
+                };
+                if opts.kenlm.is_some() {
+                    engine.transcribe_options(
+                        &samples[0].audio,
+                        LocalDevice::Cpu,
+                        &language,
+                        opts,
+                    )?;
+                }
+                let mut raw = Metrics::default();
+                let mut fixed = Metrics::default();
+                let mut times = Vec::new();
+                for sample in &samples {
+                    let start = Instant::now();
+                    let text = engine.transcribe_options(
+                        &sample.audio,
+                        LocalDevice::Cpu,
+                        &language,
+                        opts,
+                    )?;
+                    times.push(elapsed(start));
+                    raw.add(&sample.reference, &text);
+                    fixed.add(
+                        &sample.reference,
+                        &TextRules::apply_full(&text, TextRuleOptions::default(), &vocabulary),
+                    );
+                }
+                report[label] = json!({"raw":raw.result(),"dictionary":fixed.result(),"asr":distribution(times)});
+            }
+        }
         Some("--prefix-sweep") => {
             report["prefixes"] =
                 prefix_sweep(&LocalEngine::new()?.for_model(model), &language, &samples)?;
@@ -471,7 +474,10 @@ mod tests {
         assert_eq!(report["wer"], 0.25);
         assert_eq!(report["cer"], 0.25);
         assert!(!report.to_string().contains("я"));
-        assert_eq!(distance(&['е', 'ж'], &['ё', 'ж', 'и']), 2);
+        assert_eq!(
+            molvi_core::accuracy::distance(&['е', 'ж'], &['ё', 'ж', 'и']),
+            2
+        );
     }
     #[test]
     fn latency_uses_nearest_ranks() {

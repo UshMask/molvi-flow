@@ -3,7 +3,7 @@ use molvi_core::{
     scenario::{Scenario, Stage},
     HistoryStore, Settings,
 };
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::{
     rc::Rc,
     sync::{Arc, Mutex},
@@ -20,6 +20,12 @@ const ORDERS: [[Stage; 3]; 6] = [
 
 fn refresh(ui: &ScenariosWindow, store: &HistoryStore, id: &str) -> anyhow::Result<()> {
     let items = store.scenarios()?;
+    ui.set_ids(ModelRc::new(VecModel::from(
+        items
+            .iter()
+            .map(|s| s.id.clone().into())
+            .collect::<Vec<_>>(),
+    )));
     ui.set_names(ModelRc::from(Rc::new(VecModel::from(
         items
             .iter()
@@ -32,6 +38,9 @@ fn refresh(ui: &ScenariosWindow, store: &HistoryStore, id: &str) -> anyhow::Resu
     Ok(())
 }
 fn load(ui: &ScenariosWindow, s: &Scenario) {
+    ui.set_builtin(Scenario::builtins().iter().any(|entry| entry.id == s.id));
+    ui.set_dirty(false);
+    ui.set_deleting(false);
     ui.set_scenario_name(s.name.clone().into());
     ui.set_local_only(s.local_only);
     ui.set_rules(s.stages.contains(&Stage::Rules));
@@ -52,10 +61,14 @@ fn load(ui: &ScenariosWindow, s: &Scenario) {
     );
 }
 fn selected(ui: &ScenariosWindow, store: &HistoryStore) -> anyhow::Result<Scenario> {
+    let id = ui
+        .get_ids()
+        .row_data(ui.get_selected_index() as usize)
+        .ok_or_else(|| anyhow::anyhow!("Выберите сценарий"))?;
     store
         .scenarios()?
-        .get(ui.get_selected_index() as usize)
-        .cloned()
+        .into_iter()
+        .find(|s| s.id == id.as_str())
         .ok_or_else(|| anyhow::anyhow!("Выберите сценарий"))
 }
 fn edited(ui: &ScenariosWindow, store: &HistoryStore) -> anyhow::Result<Scenario> {
@@ -105,6 +118,12 @@ pub fn connect(
         move || {
             if let Some(ui) = weak.upgrade() {
                 let id = settings.lock().unwrap().active_scenario.clone();
+                ui.set_active_id(id.as_str().into());
+                ui.window().set_minimized(false);
+                if ui.get_dirty() {
+                    let _ = ui.show();
+                    return;
+                }
                 let result = refresh(&ui, &store, &id).map(|_| {
                     if id.is_empty() {
                         "Сейчас используются общие настройки".into()
@@ -120,8 +139,12 @@ pub fn connect(
     ui.on_choose({
         let weak = weak.clone();
         let store = store.clone();
-        move |_| {
+        move |index| {
             if let Some(ui) = weak.upgrade() {
+                if index < 0 || index as usize >= ui.get_ids().row_count() {
+                    return;
+                }
+                ui.set_selected_index(index);
                 report(
                     &ui,
                     selected(&ui, &store).map(|s| {
@@ -151,6 +174,7 @@ pub fn connect(
                         scenario.apply_privacy(&mut check)?;
                         config.active_scenario = scenario.id;
                         config.save(&store)?;
+                        ui.set_active_id(config.active_scenario.as_str().into());
                         *settings.lock().unwrap() = config;
                         refresh_island();
                         Ok(format!("Активен: {}", scenario.name))
@@ -172,6 +196,7 @@ pub fn connect(
                         let mut config = settings.lock().unwrap().clone();
                         config.active_scenario.clear();
                         config.save(&store)?;
+                        ui.set_active_id(config.active_scenario.as_str().into());
                         *settings.lock().unwrap() = config;
                         refresh_island();
                         Ok("Используются общие настройки".into())

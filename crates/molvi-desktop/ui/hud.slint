@@ -1,3 +1,4 @@
+import { SettingsColors } from "settings-controls.slint";
 import { ThinkingOrb } from "voice-feedback.slint";
 import { LayoutTextInput } from "editors.slint";
 import { ActionArea } from "action-area.slint";
@@ -38,9 +39,9 @@ export component HudWindow inherits Window {
         width: 100%;
         height: 100%;
         border-radius: 12px;
-        background: #171d27f6;
+        background: SettingsColors.page.with-alpha(96%);
         border-width: 1px;
-        border-color: #384558;
+        border-color: SettingsColors.border;
         clip: true;
 
         VerticalLayout {
@@ -63,14 +64,14 @@ export component HudWindow inherits Window {
                     clicked => { root.action_translate(); }
                     Rectangle {
                         border-radius: 6px;
-                        background: #232c3a;
+                        background: SettingsColors.raised;
                         border-width: 1px;
-                        border-color: #3f4c60;
+                        border-color: SettingsColors.border;
                         HorizontalLayout {
                             alignment: center;
                             spacing: 4px;
-                            Text { text: "⇄"; font-size: 11px; color: #20C75A; vertical-alignment: center; }
-                            Text { text: "Перевод"; font-size: 11px; font-weight: 700; color: #eceef1; vertical-alignment: center; }
+                            Text { text: "⇄"; font-size: 12px; color: SettingsColors.accent; vertical-alignment: center; }
+                            Text { text: "Перевод"; font-size: 12px; font-weight: 700; color: SettingsColors.text; vertical-alignment: center; }
                         }
                     }
                 }
@@ -82,14 +83,14 @@ export component HudWindow inherits Window {
                     clicked => { root.action_fix(); }
                     Rectangle {
                         border-radius: 6px;
-                        background: #232c3a;
+                        background: SettingsColors.raised;
                         border-width: 1px;
-                        border-color: #3f4c60;
+                        border-color: SettingsColors.border;
                         HorizontalLayout {
                             alignment: center;
                             spacing: 4px;
-                            Text { text: "✓"; font-size: 11px; color: #38bdf8; vertical-alignment: center; }
-                            Text { text: "Исправить"; font-size: 11px; font-weight: 700; color: #eceef1; vertical-alignment: center; }
+                            Text { text: "✓"; font-size: 12px; color: SettingsColors.info; vertical-alignment: center; }
+                            Text { text: "Исправить"; font-size: 12px; font-weight: 700; color: SettingsColors.text; vertical-alignment: center; }
                         }
                     }
                 }
@@ -101,14 +102,14 @@ export component HudWindow inherits Window {
                     clicked => { root.action_business(); }
                     Rectangle {
                         border-radius: 6px;
-                        background: #232c3a;
+                        background: SettingsColors.raised;
                         border-width: 1px;
-                        border-color: #3f4c60;
+                        border-color: SettingsColors.border;
                         HorizontalLayout {
                             alignment: center;
                             spacing: 4px;
-                            Text { text: "💼"; font-size: 10px; vertical-alignment: center; }
-                            Text { text: "Деловой"; font-size: 11px; font-weight: 700; color: #eceef1; vertical-alignment: center; }
+                            Text { text: "💼"; font-size: 12px; vertical-alignment: center; }
+                            Text { text: "Деловой"; font-size: 12px; font-weight: 700; color: SettingsColors.text; vertical-alignment: center; }
                         }
                     }
                 }
@@ -120,14 +121,14 @@ export component HudWindow inherits Window {
                     clicked => { root.action_summarize(); }
                     Rectangle {
                         border-radius: 6px;
-                        background: #232c3a;
+                        background: SettingsColors.raised;
                         border-width: 1px;
-                        border-color: #3f4c60;
+                        border-color: SettingsColors.border;
                         HorizontalLayout {
                             alignment: center;
                             spacing: 4px;
-                            Text { text: "⚡"; font-size: 10px; vertical-alignment: center; }
-                            Text { text: "Тезисы"; font-size: 11px; font-weight: 700; color: #eceef1; vertical-alignment: center; }
+                            Text { text: "⚡"; font-size: 12px; vertical-alignment: center; }
+                            Text { text: "Тезисы"; font-size: 12px; font-weight: 700; color: SettingsColors.text; vertical-alignment: center; }
                         }
                     }
                 }
@@ -140,7 +141,7 @@ export component HudWindow inherits Window {
                     Rectangle {
                         border-radius: 6px;
                         background: transparent;
-                        Text { text: "×"; font-size: 12px; color: #8c9ba8; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "×"; font-size: 12px; color: SettingsColors.muted; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
             }
@@ -153,14 +154,14 @@ export component HudWindow inherits Window {
                     HorizontalLayout {
                         spacing: 7px;
                         ThinkingOrb { motion: root.motion; }
-                        Text { text: root.prompt_title; font-size: 11px; font-weight: 700; color: #a4e7d4; vertical-alignment: center; }
+                        Text { text: root.prompt_title; font-size: 12px; font-weight: 700; color: SettingsColors.accent; vertical-alignment: center; }
                     }
-                    Text { text: root.speculative_draft == "" ? "Обработка…" : "Черновик"; font-size: 10px; color: #8c9ba8; }
+                    Text { text: root.speculative_draft == "" ? "Обработка…" : "Черновик"; font-size: 12px; color: SettingsColors.muted; }
                 }
                 Text {
                     text: root.speculative_draft != "" ? root.speculative_draft : "Загрузка модели...";
                     font-size: 12px;
-                    color: #d4dce7;
+                    color: SettingsColors.secondary;
                     overflow: elide;
                 }
             }
@@ -173,36 +174,36 @@ export component HudWindow inherits Window {
                     alignment: space-between;
                     Text {
                         text: root.current_mode; overflow: elide; horizontal-stretch: 1;
-                        font-size: 11px;
+                        font-size: 12px;
                         font-weight: 700;
-                        color: #20C75A;
+                        color: SettingsColors.accent;
                         vertical-alignment: center;
                     }
                     ActionArea {
                         width: 22px;
                         height: 22px;
                         clicked => { root.close_hud(); }
-                        Text { text: "×"; font-size: 12px; color: #8c9ba8; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "×"; font-size: 12px; color: SettingsColors.muted; horizontal-alignment: center; vertical-alignment: center; }
                     }
                 }
 
                 if root.delivery_error != "" : Text {
-                    text: root.delivery_error; color: #ffba90; wrap: word-wrap;
+                    text: root.delivery_error; color: SettingsColors.warning; wrap: word-wrap;
                     height: 54px; overflow: elide; font-size: 12px;
                 }
                 // Result display box
                 Rectangle {
                     height: 68px;
                     border-radius: 6px;
-                    background: #10151c;
+                    background: SettingsColors.sidebar;
                     border-width: 1px;
-                    border-color: #2c3644;
+                    border-color: SettingsColors.border;
 
                     VerticalLayout {
                         padding: 6px;
                         LayoutTextInput {
                             text: root.final_result;
-                            color: #FFFFFF;
+                            color: SettingsColors.text;
                             font-size: 12px;
                             font-weight: 500;
                             wrap: word-wrap;
@@ -220,8 +221,8 @@ export component HudWindow inherits Window {
                         width: 90px; height: 28px;
                         enabled: root.final_result != "";
                         clicked => {root.speak_result();}
-                        Rectangle { border-radius: 6px; background: #252e3b;
-                            Text {text: "Озвучить"; color: #d4dce7; font-size: 11px; horizontal-alignment: center; vertical-alignment: center;}
+                        Rectangle { border-radius: 6px; background: SettingsColors.raised;
+                            Text {text: "Озвучить"; color: SettingsColors.secondary; font-size: 12px; horizontal-alignment: center; vertical-alignment: center;}
                         }
                     }
                     // Copy button
@@ -231,14 +232,14 @@ export component HudWindow inherits Window {
                         clicked => { root.copy_result(); }
                         Rectangle {
                             border-radius: 6px;
-                            background: #252e3b;
+                            background: SettingsColors.raised;
                             border-width: 1px;
-                            border-color: #3f4c60;
+                            border-color: SettingsColors.border;
                             Text {
                                 text: "Скопировать";
-                                font-size: 11px;
+                                font-size: 12px;
                                 font-weight: 600;
-                                color: #d4dce7;
+                                color: SettingsColors.secondary;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -248,20 +249,19 @@ export component HudWindow inherits Window {
                     // Apply / Replace In Target App button
                     ActionArea {
                         enabled: root.can_apply;
-                        opacity: root.can_apply ? 1 : 0.45;
                         width: 104px;
                         height: 28px;
                         clicked => { root.apply_replace(); }
                         Rectangle {
                             border-radius: 6px;
-                            background: #1b8a41;
+                            background: root.can_apply ? SettingsColors.accent : SettingsColors.raised;
                             border-width: 1px;
-                            border-color: #20C75A;
+                            border-color: root.can_apply ? SettingsColors.accent : SettingsColors.border;
                             Text {
                                 text: "Вставить ↵";
-                                font-size: 11px;
+                                font-size: 12px;
                                 font-weight: 700;
-                                color: #FFFFFF;
+                                color: root.can_apply ? SettingsColors.on-accent : SettingsColors.disabled;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }

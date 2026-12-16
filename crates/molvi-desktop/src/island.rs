@@ -239,10 +239,12 @@ pub fn docked_size(
             (long, thin)
         };
     }
+    let shoulders = (24.0 * scale).round() as i32;
+    let depth = (4.0 * scale).round() as i32;
     if vertical_edge {
-        vertical
+        (vertical.0 + depth, vertical.1 + shoulders)
     } else {
-        horizontal
+        (horizontal.0 + shoulders, horizontal.1 + depth)
     }
 }
 
@@ -289,6 +291,7 @@ pub fn apply_settings(
         w.set_ui_scale(settings.island_scale as f32 / 100.0);
         w.set_ui_light(island_is_light(settings.island_theme));
         w.set_ui_opacity(settings.island_opacity as f32);
+        w.set_auto_collapse(settings.collapse_island);
         w.set_is_pinned(settings.pin_island);
         set_visible(&w, settings.show_island);
     }
@@ -497,6 +500,57 @@ mod win {
             right: work.right,
             bottom: work.bottom,
         })
+    }
+
+    // Winit submits a size change before the next positioning timer. Anchor
+    // that same native transaction so no intermediate frame drifts off-edge.
+    pub fn anchor_resize(hwnd: isize, edge: i32) {
+        use windows_sys::Win32::UI::Shell::{RemoveWindowSubclass, SetWindowSubclass};
+        unsafe {
+            if edge == super::EDGE_NONE {
+                RemoveWindowSubclass(hwnd as _, Some(align_resize), 1);
+            } else {
+                SetWindowSubclass(hwnd as _, Some(align_resize), 1, edge as usize);
+            }
+        }
+    }
+
+    unsafe extern "system" fn align_resize(
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        msg: u32,
+        wp: usize,
+        lp: isize,
+        _: usize,
+        edge: usize,
+    ) -> isize {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SWP_NOMOVE, WINDOWPOS, WM_WINDOWPOSCHANGING,
+        };
+        if msg == WM_WINDOWPOSCHANGING && lp != 0 {
+            let change = unsafe { &mut *(lp as *mut WINDOWPOS) };
+            if change.flags & SWP_NOSIZE == 0 && change.cx > 0 && change.cy > 0 {
+                if let Some(old) = window_rect(hwnd as _) {
+                    let pivot = PointI {
+                        x: old.left + old.width() / 2,
+                        y: old.top + old.height() / 2,
+                    };
+                    if let Some(work) = work_area_at(pivot) {
+                        if change.cx <= work.width() && change.cy <= work.height() {
+                            let pos = super::docked_position(
+                                edge as i32,
+                                work,
+                                (change.cx, change.cy),
+                                pivot,
+                            );
+                            change.x = pos.x;
+                            change.y = pos.y;
+                            change.flags &= !SWP_NOMOVE;
+                        }
+                    }
+                }
+            }
+        }
+        unsafe { windows_sys::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wp, lp) }
     }
 
     pub fn move_window(hwnd: isize, position: PointI) {
@@ -708,7 +762,9 @@ impl IslandController {
             };
 
             if let Some(w) = window.upgrade() {
-                self.expanded = self.dock != EDGE_NONE && w.get_is_pinned();
+                win::anchor_resize(hwnd, self.dock);
+                self.expanded =
+                    self.dock != EDGE_NONE && (w.get_is_pinned() || !w.get_auto_collapse());
                 w.set_is_vertical(self.vertical);
                 w.set_dock_edge(self.dock);
                 w.set_dock_expanded(self.expanded);
@@ -761,6 +817,7 @@ impl IslandController {
             if self.dock != EDGE_NONE {
                 self.dock = EDGE_NONE;
                 self.expanded = false;
+                win::anchor_resize(hwnd, EDGE_NONE);
                 w.set_dock_edge(EDGE_NONE);
                 w.set_dock_expanded(false);
             }
@@ -807,7 +864,7 @@ impl IslandController {
                 Some(w) => (
                     w.get_is_listening() || w.get_is_preparing(),
                     w.get_is_processing(),
-                    w.get_is_pinned() || w.get_is_done(),
+                    w.get_is_pinned() || w.get_is_done() || !w.get_auto_collapse(),
                 ),
                 None => return,
             };
@@ -891,8 +948,8 @@ impl IslandController {
             let edge = dock_edge_at(self.pivot, work, size, DOCK_FLUSH, self.vertical);
             if edge != EDGE_NONE {
                 self.dock = edge;
-                self.expanded =
-                    listening || processing || window.upgrade().is_some_and(|w| w.get_is_pinned());
+                // Keep the controls under the pointer until the normal leave delay.
+                self.expanded = true;
                 self.vertical = matches!(edge, EDGE_LEFT | EDGE_RIGHT);
                 self.pivot = clamp_pivot(
                     self.pivot,
@@ -907,6 +964,7 @@ impl IslandController {
                 self.dock = EDGE_NONE;
             }
         }
+        win::anchor_resize(win::find_island_hwnd(ISLAND_TITLE), self.dock);
         if let Some(w) = window.upgrade() {
             w.set_dock_edge(self.dock);
             w.set_dock_expanded(self.expanded);
@@ -1327,11 +1385,11 @@ mod tests {
         );
         assert_eq!(
             docked_size(EDGE_LEFT, true, 1.0, horizontal, vertical),
-            (38, 176)
+            (42, 200)
         );
         assert_eq!(
             docked_size(EDGE_BOTTOM, true, 1.0, horizontal, vertical),
-            (176, 38)
+            (200, 42)
         );
     }
 

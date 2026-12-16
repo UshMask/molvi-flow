@@ -1,3 +1,4 @@
+import { SettingsColors } from "settings-controls.slint";
 // A display-only overlay. The viewport follows the newest lines without accepting focus.
 import { VoiceEdge } from "voice-feedback.slint";
 export enum PreviewTone { normal, working, error }
@@ -18,7 +19,7 @@ export component PreviewWindow inherits Window {
     private property <string> draft-suffix;
     out property <string> full-text: root.preview_text + root.draft-suffix;
     private property <color> ink: root.ui_light ? #202C2B : #EEF4F2;
-    private property <color> accent: root.ui_light ? #176B59 : #91e6ce;
+    private property <color> accent: root.ui_light ? SettingsColors.deep : SettingsColors.mic;
     private property <color> status-color: root.tone == PreviewTone.error
         ? (root.ui_light ? #9e3f40 : #f4a8a4) : root.tone == PreviewTone.working
         ? (root.ui_light ? #6653a5 : #c1aeff) : root.accent;
@@ -67,7 +68,7 @@ export component PreviewWindow inherits Window {
         width: root.width - 2 * self.x;
         height: root.height - 2 * self.y;
         border-radius: 12px * root.u;
-        background: root.ui_light ? #F7FAF9 : #1e282c;
+        background: root.ui_light ? SettingsColors.pale : SettingsColors.floating;
         border-width: 1px;
         border-color: root.tone == PreviewTone.error ? root.status-color : root.ui_light ? #CDD7D2 : #46565b;
 

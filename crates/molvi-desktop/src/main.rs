@@ -399,6 +399,47 @@ async fn main() -> Result<()> {
         settings_state.clone(),
         history_store.clone(),
     );
+    // Slint globals belong to individual top-level windows. Keep only weak
+    // references so a settings callback cannot keep its own window alive.
+    let apply_theme = {
+        let settings_window = settings_window.as_weak();
+        let history_window = history_window.as_weak();
+        let wizard_window = wizard_window.as_weak();
+        let hud_window = hud_window.as_weak();
+        let context_window = context_window.as_weak();
+        let dictionary_window = dictionary_window.as_weak();
+        let scenarios_window = scenarios_window.as_weak();
+        let speech_window = speech_window.as_weak();
+        let captions_window = captions_window.as_weak();
+        let processing_setup = processing_setup.as_weak();
+        let window = window.as_weak();
+        let preview_window = preview_window.as_weak();
+        move |settings: &Settings| {
+            let light = island::island_is_light(settings.island_theme);
+            macro_rules! paint {
+                ($($window:ident),+) => {
+                    $(if let Some(ui) = $window.upgrade() {
+                        ui.global::<SettingsColors>().invoke_apply_theme(light);
+                    })+
+                };
+            }
+            paint!(
+                settings_window,
+                history_window,
+                wizard_window,
+                hud_window,
+                context_window,
+                dictionary_window,
+                scenarios_window,
+                speech_window,
+                captions_window,
+                processing_setup,
+                window,
+                preview_window
+            );
+        }
+    };
+    apply_theme(&startup_settings);
     let mic_test = microphone_test::MicrophoneTest::new(
         capture.clone(),
         level_state.clone(),
@@ -466,6 +507,7 @@ async fn main() -> Result<()> {
             let settings_state = Arc::clone(&settings_state_for_save);
             let hotkey_manager = Arc::clone(&hotkey_manager);
             let island_window_weak = window_weak.clone();
+            let apply_theme = apply_theme.clone();
             let island_controller_save = Rc::clone(&island_controller);
             move || {
                 let Some(sw) = settings_weak.upgrade() else {
@@ -660,7 +702,8 @@ async fn main() -> Result<()> {
                 settings.autostart = sw.get_autostart();
                 settings.show_island = sw.get_show_island();
                 settings.pin_island = sw.get_pin_island();
-                settings.island_theme = sw.get_island_theme().clamp(0, 2) as u8;
+                settings.collapse_island = sw.get_collapse_island();
+                settings.island_theme = if sw.get_theme_index() == 1 { 2 } else { 1 };
                 settings.island_scale = sw.get_island_scale().clamp(75, 200) as u16;
                 settings.island_opacity = sw.get_island_opacity().clamp(0, 70) as u8;
                 settings.live_preview = sw.get_live_preview();
@@ -707,6 +750,7 @@ async fn main() -> Result<()> {
                 live_preview::preload(&preload_engine, &settings);
                 apply_settings_to_ui(&sw, &settings);
                 island::apply_settings(&island_window_weak, &settings, &island_controller_save);
+                apply_theme(&settings);
                 if let Some(window) = island_window_weak.upgrade() {
                     window.invoke_refresh_processing(true);
                 }
@@ -765,6 +809,7 @@ async fn main() -> Result<()> {
             let settings_state = Arc::clone(&settings_state_for_reset);
             let hotkey_manager = Arc::clone(&hotkey_manager);
             let island_window_weak = window_weak.clone();
+            let apply_theme = apply_theme.clone();
             let island_controller_reset = Rc::clone(&island_controller);
             move || {
                 let Some(sw) = settings_weak.upgrade() else {
@@ -799,6 +844,7 @@ async fn main() -> Result<()> {
                 }
                 apply_settings_to_ui(&sw, &defaults);
                 island::apply_settings(&island_window_weak, &defaults, &island_controller_reset);
+                apply_theme(&defaults);
                 if let Some(window) = island_window_weak.upgrade() {
                     window.invoke_refresh_processing(true);
                 }
@@ -1610,7 +1656,8 @@ fn apply_settings_to_ui(ui: &SettingsWindow, settings: &Settings) {
     ui.set_autostart(settings.autostart);
     ui.set_show_island(settings.show_island);
     ui.set_pin_island(settings.pin_island);
-    ui.set_island_theme(i32::from(settings.island_theme));
+    ui.set_collapse_island(settings.collapse_island);
+    ui.set_theme_index(i32::from(island::island_is_light(settings.island_theme)));
     ui.set_island_scale(i32::from(settings.island_scale));
     ui.set_island_opacity(i32::from(settings.island_opacity));
     ui.set_live_preview(settings.live_preview);

@@ -1,7 +1,8 @@
 import { ToolWindow, ToolAction, WindowHeading, SectionLabel, StatusLine } from "tool-window.slint";
 import { SettingsCard, SettingsColors } from "settings-controls.slint";
 import { LineEdit, TextEdit } from "editors.slint";
-import { CheckBox, ScrollView, ComboBox } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+import { CheckBox, ComboBox } from "form-controls.slint";
 component PermissionRow inherits HorizontalLayout {
     in property <string> label;
     in-out property <bool> collect;

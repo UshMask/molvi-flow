@@ -1,7 +1,7 @@
 [![Molvi Flow — голосовой ввод для Windows x64](docs/media/cover.png)](https://ushmask.github.io/molvi-flow/)
 
 [![Windows CI](https://github.com/UshMask/molvi-flow/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/UshMask/molvi-flow/actions/workflows/windows.yml)
-[![Открытая бета](https://img.shields.io/badge/beta-0.1.4-85e6c6)](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.4)
+[![Открытая бета](https://img.shields.io/badge/beta-0.1.5-85e6c6)](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.5)
 [![Лицензия](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-7dc7dc)](LICENSE-MIT)
 
 [Сайт и демо](https://ushmask.github.io/molvi-flow/) · [English guide](README.en.md) · [Инструкция](docs/quickstart.md) · [Планы](ROADMAP.md) · [Сборка](CONTRIBUTING.md)
@@ -16,11 +16,11 @@
 
 ## Скачать для Windows x64
 
-**[Скачать MSI для Windows x64](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/MolviFlow-0.1.4-windows-x64-setup.msi)** · [Переносной ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/MolviFlow-0.1.4-windows-x64.zip) · [Бета 0.1.4 и SHA-256](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.4)
+**[Скачать MSI для Windows x64](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/MolviFlow-0.1.5-windows-x64-setup.msi)** · [Переносной ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/MolviFlow-0.1.5-windows-x64.zip) · [Бета 0.1.5 и SHA-256](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.5)
 
 Закройте Molvi Flow через трей. Запустите MSI и откройте программу через меню «Пуск». Если прежний EXE-установщик уже зарегистрировал программу, сначала удалите её через «Установленные приложения» Windows. Профиль и модели сохранятся.
 
-Для запуска без установки распакуйте весь ZIP в отдельную папку. Архивы **Source code** предназначены для разработчиков. У выпуска пока нет цифровой подписи издателя. Для MSI используйте [отдельную сумму SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/MolviFlow-0.1.4-windows-x64-setup.msi.sha256). Для ZIP используйте `SHA256SUMS.txt` на странице выпуска.
+Для запуска без установки распакуйте весь ZIP в отдельную папку. Архивы **Source code** предназначены для разработчиков. У выпуска пока нет цифровой подписи издателя. Для MSI используйте [отдельную сумму SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/MolviFlow-0.1.5-windows-x64-setup.msi.sha256). Для ZIP используйте `SHA256SUMS.txt` на странице выпуска.
 
 Если Windows сообщает об отсутствии MSVCP140 или VCRUNTIME140, установите [Microsoft Visual C++ Redistributable x64](https://aka.ms/vc14/vc_redist.x64.exe) и повторите запуск.
 
@@ -30,7 +30,7 @@
 Откройте PowerShell в папке загрузки и выполните команду.
 
 ```powershell
-Get-FileHash .\MolviFlow-0.1.4-windows-x64-setup.msi -Algorithm SHA256
+Get-FileHash .\MolviFlow-0.1.5-windows-x64-setup.msi -Algorithm SHA256
 ```
 
 Сравните все 64 символа с суммой для вашего файла. Для ZIP подставьте в команду его имя. Регистр букв не важен. Если суммы отличаются, не запускайте программу.
@@ -39,11 +39,19 @@ Get-FileHash .\MolviFlow-0.1.4-windows-x64-setup.msi -Algorithm SHA256
 
 ## Для телефона
 
-**[Скачать APK для Android 8 и новее](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/MolviFlow-0.1.4-android.apk)** · [SHA-256 всех загрузок](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/SHA256SUMS.txt) · [Связь с ПК](android/PC_EXCHANGE.md)
+**[Скачать APK 0.1.4 для Android 8 и новее](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/MolviFlow-0.1.4-android.apk)** · [SHA-256 для Android](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/SHA256SUMS.txt) · [Связь с ПК](android/PC_EXCHANGE.md)
 
 Экспериментальная версия для телефона. Для локальных заметок на русском установите GigaAM v3 на устройстве. В режиме «Связь с ПК → Микрофон» речь распознаёт компьютер. APK устанавливается отдельно от отладочной сборки. Старые заметки и настройки между ними не переносятся. Работа на физическом телефоне пока не проверена.
 
-## Что изменилось в 0.1.4
+## Что изменилось в 0.1.5
+
+Перетащите островок к любому краю экрана. Наведите курсор на полоску, чтобы раскрыть кнопки. Если панель нужна постоянно, отключите сворачивание в **Настройки → Приложение → Внешний вид**. Здесь же можно выбрать светлую или тёмную тему для всех окон.
+
+![Островок и светлая тема](docs/media/appearance-light.png)
+
+[Посмотреть тёмную тему](docs/media/appearance-dark.png)
+
+## Исправления и словарь
 
 ![Диктовка, горячая клавиша и последняя фраза](docs/media/home.png)
 

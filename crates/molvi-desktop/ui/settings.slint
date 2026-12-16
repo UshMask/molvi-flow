@@ -2,7 +2,8 @@ import { LearnPrompt } from "learn-prompt.slint";
 import { NavAction, RecordAction, MenuRow, ToolTile } from "dictation-controls.slint";
 import { TextModel } from "text-model.slint";
 import { LineEdit, TextEdit } from "editors.slint";
-import { AboutSlint, ComboBox, SpinBox, CheckBox, ScrollView, Palette } from "std-widgets.slint";
+import { AboutSlint, ScrollView, Palette } from "std-widgets.slint";
+import { ComboBox, SpinBox, CheckBox } from "form-controls.slint";
 import { SettingsColors, SettingsAction, SettingsCard, SettingsField } from "settings-controls.slint";
 
 export struct HistoryItemData {
@@ -165,7 +166,8 @@ export component SettingsWindow inherits Window {
     // 6. Appearance properties
     in-out property <bool> show_island: true;
     in-out property <bool> pin_island: false;
-    in-out property <int> island_theme: 0; // 0: As Windows, 1: Dark, 2: Light
+    in-out property <bool> collapse-island: true;
+    in-out property <int> theme-index: 0;
     in-out property <int> island_scale: 100; // 75..200%
     in-out property <int> island_opacity: 0; // 0..70%
     in-out property <bool> live_preview: true;
@@ -420,7 +422,7 @@ export component SettingsWindow inherits Window {
                                 text: "Последняя диктовка" + (root.last-time == "" ? "" : "  ·  " + root.last-time);
                                 color: SettingsColors.secondary; font-size: 15px; horizontal-stretch: 1;
                             }
-                            if root.last-error : Text { text: root.last-status; color: #ffb57d; wrap: word-wrap; }
+                            if root.last-error : Text { text: root.last-status; color: SettingsColors.warning; wrap: word-wrap; }
                         }
                         if root.last-text == "" : Text {
                             text: "Здесь появится текст первой диктовки.";
@@ -453,7 +455,7 @@ export component SettingsWindow inherits Window {
                             }
                             if root.last-partial : Text {
                                 text: "Часть текста могла вставиться. Проверьте поле перед повтором.";
-                                color: #ffb57d; wrap: word-wrap;
+                                color: SettingsColors.warning; wrap: word-wrap;
                             }
                             if root.show-actions || root.last-partial : HorizontalLayout {
                                 spacing: 8px;
@@ -668,7 +670,7 @@ export component SettingsWindow inherits Window {
                                 }
                                 Text {
                                     text: root.wake_word_status;
-                                    color: root.wake_word_models_ready ? SettingsColors.secondary : #f5a5a3;
+                                    color: root.wake_word_models_ready ? SettingsColors.secondary : SettingsColors.error;
                                     wrap: word-wrap;
                                 }
                                 Text { text: "%APPDATA%\\Molviflow\\models"; color: SettingsColors.muted; font-size: 12px; }
@@ -719,7 +721,7 @@ export component SettingsWindow inherits Window {
                         Text {
                             text: root.local_model_status;
                             wrap: word-wrap;
-                            color: root.model_retry ? #ffcf95 : root.local_model_ready ? SettingsColors.accent : SettingsColors.secondary;
+                            color: root.model_retry ? SettingsColors.warning : root.local_model_ready ? SettingsColors.accent : SettingsColors.secondary;
                         }
                         if !root.local_model_downloading && !root.confirm_model_removal : HorizontalLayout {
                             spacing: 8px;
@@ -969,8 +971,20 @@ export component SettingsWindow inherits Window {
                     alignment: start;
                     spacing: 12px;
                     SettingsCard {
+                        SettingsField {
+                            label: "Тема приложения";
+                            ComboBox { width: 190px; model: ["Тёмная", "Светлая"]; current-index <=> root.theme-index; }
+                        }
+                    }
+                    SettingsCard {
                         Text { text: "Островок"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
                         CheckBox { text: "Показывать островок в режиме ожидания"; checked <=> root.show_island; }
+                        CheckBox { text: "Сворачивать островок у края экрана во вкладку"; checked <=> root.collapse-island; }
+                        Text {
+                            text: root.pin_island ? "Пока островок закреплён, он остаётся раскрытым."
+                                : root.collapse-island ? "Наведите курсор на полоску у края, чтобы открыть панель." : "У края экрана панель останется раскрытой.";
+                            wrap: word-wrap; color: SettingsColors.secondary;
+                        }
                         CheckBox { text: "Закрепить островок после диктовки"; checked <=> root.pin_island; }
                         CheckBox { text: "Показывать текст над островком во время диктовки"; checked <=> root.live_preview; }
                         Text {
@@ -979,10 +993,6 @@ export component SettingsWindow inherits Window {
                             color: SettingsColors.secondary;
                         }
                         Rectangle { height: 1px; background: SettingsColors.border; }
-                        SettingsField {
-                            label: "Тема островка";
-                            ComboBox { width: 190px; model: ["Как в Windows", "Тёмная", "Светлая"]; current-index <=> root.island_theme; }
-                        }
                         SettingsField {
                             label: "Масштаб островка, %";
                             SpinBox { width: 190px; minimum: 75; maximum: 200; value <=> root.island_scale; }
@@ -1133,8 +1143,8 @@ export component SettingsWindow inherits Window {
                         Image { width: 44px; height: 44px; source: @image-url("icons/molvi-flow.png"); }
                         VerticalLayout {
                             alignment: center;
-                            Text { text: "Molvi Flow"; color: #ffffff; font-size: 16px; font-weight: 700; }
-                            Text { text: "Версия " + root.app_version; color: SettingsColors.muted; font-size: 11.5px; }
+                            Text { text: "Molvi Flow"; color: SettingsColors.text; font-size: 16px; font-weight: 700; }
+                            Text { text: "Версия " + root.app_version; color: SettingsColors.muted; font-size: 12px; }
                         }
                     }
 

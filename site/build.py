@@ -53,7 +53,10 @@ def build(dest, archive, preview):
     for name in ['demo.js','style.css']:
         shutil.copyfile(SITE / name, dest / name)
     links = f'{BASE}/v{version}/MolviFlow-{version}-windows-x64'
-    html = (SITE / 'index.html').read_text(encoding='utf-8')
+    android = (SITE / 'android-version.txt').read_text(encoding='ascii').strip()
+    if not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+', android):
+        raise ValueError('Invalid Android release version')
+    html = (SITE / 'index.html').read_text(encoding='utf-8').replace('@ANDROID@', android)
     (dest / 'index.html').write_text(html.replace('@VERSION@', version).replace('@BASE@', links), encoding='utf-8')
 
 

@@ -1,3 +1,4 @@
+import { SettingsColors } from "settings-controls.slint";
 import { VoiceEdge } from "voice-feedback.slint";
 
 // Once the pointer travels, release is never a click, even when the island
@@ -35,12 +36,12 @@ component DictationButton inherits IslandTouch {
         width: 30px * root.scale;
         height: self.width;
         border-radius: self.width / 2;
-        border-color: root.has-hover ? #e4fff5 : #9ae5d2;
+        border-color: root.has-hover ? #e4fff5 : SettingsColors.mic.brighter(6%);
         border-width: root.has-hover ? 2px * root.scale : 1px * root.scale;
-        background: root.pressed ? #60bea8 : #86dfc8;
+        background: root.pressed ? SettingsColors.mic.darker(15%) : SettingsColors.mic;
         Image {
             source: root.confirming ? @image-url("icons/checkmark.svg") : @image-url("icons/mic.svg");
-            colorize: #123b36;
+            colorize: #13232e;
             width: 16px * root.scale;
             height: self.width;
         }
@@ -72,13 +73,13 @@ component IslandKey inherits IslandTouch {
         height: self.width;
         border-radius: (root.cancel ? 14px : 7px) * root.scale;
         background: root.cancel ? (root.has-hover ? #455462 : #303946)
-            : root.active ? (root.light ? #c5ebd4 : #20574e)
+            : root.active ? (root.light ? SettingsColors.mic.brighter(12%) : SettingsColors.active)
             : root.has-hover ? (root.light ? #00000014 : #ffffff1a) : transparent;
         Image {
             source: root.icon;
             width: 16px * root.scale;
             height: self.width;
-            colorize: root.cancel ? #e4ecf1 : root.active ? (root.light ? #11633a : #98ffe1)
+            colorize: root.cancel ? #e4ecf1 : root.active ? (root.light ? SettingsColors.deep : SettingsColors.accent)
                 : root.light ? #2f3f4e : root.has-hover ? #ffffff : #dce5ee;
             transform-rotation: root.inverted ? 180deg : 0deg;
         }
@@ -86,6 +87,7 @@ component IslandKey inherits IslandTouch {
 }
 
 export component IslandWindow inherits Window {
+    in property <bool> auto-collapse: true;
     in property <bool> motion: true;
     in-out property <bool> is_listening: false;
     in-out property <bool> is_preparing: false;
@@ -146,7 +148,7 @@ export component IslandWindow inherits Window {
     // Light/dark palette (island_theme: 2 = light, 1 = dark, 0 = follow Windows).
     private property <color> c_grip: root.ui_light ? #5B6C7C : #C6D3DF;
     private property <color> c_text: root.ui_light ? #1C2733 : #F2F4F7;
-    private property <color> c_edge: root.ui_light ? #A9BCCB : #40C7DEE9;
+    private property <color> c_edge: root.ui_light ? #A9BCCB : SettingsColors.mic.with-alpha(80%);
 
     private property <length> outer: (root.capsule_length / 2 - 22px * root.u);
     private property <length> inner: root.is_processing ? 66px * root.u
@@ -155,36 +157,49 @@ export component IslandWindow inherits Window {
 
     // Voica dimensions: 38px height (or width when vertical). The docked tab is
     // 14x64 so that a few pixels always stick out of the screen edge.
-    animate width { duration: root.motion ? 220ms : 0ms; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
-    animate height { duration: root.motion ? 220ms : 0ms; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+    animate width { duration: root.motion ? (root.docked ? (root.dock_hidden ? 250ms : 300ms) : 220ms) : 0ms; easing: cubic-bezier(0.32, 0.05, 0.22, 1.0); }
+    animate height { duration: root.motion ? (root.docked ? (root.dock_hidden ? 250ms : 300ms) : 220ms) : 0ms; easing: cubic-bezier(0.32, 0.05, 0.22, 1.0); }
 
     private property <length> capsule_length: (root.record_controls ? 236px : (root.is_processing ? 252px : 176px)) * root.u;
 
-    width: root.dock_hidden ?
-        (root.dock_vertical ? (14px * root.u) : (64px * root.u)) :
-        (root.eff_vertical ? (38px * root.u) : root.capsule_length);
-    height: root.dock_hidden ?
-        (root.dock_vertical ? (64px * root.u) : (14px * root.u)) :
-        (root.eff_vertical ? root.capsule_length : (38px * root.u));
+    // Extra space for the shoulders leaves the button centres unchanged.
+    private property <length> span: root.dock_hidden ? 64px * root.u
+        : root.capsule_length + (root.docked ? 24px * root.u : 0px);
+    private property <length> depth: (root.dock_hidden ? 14px : root.docked ? 42px : 38px) * root.u;
+    width: root.eff_vertical ? root.depth : root.span;
+    height: root.eff_vertical ? root.span : root.depth;
 
+    private property <float> reveal: root.docked
+        ? clamp(((root.dock_vertical ? root.height : root.width) / root.u - 134px) / 66px, 0, 1) : 1;
     capsule := Rectangle {
         width: 100%;
         height: 100%;
         // A gradient brush may paint the whole rectangular surface in the
         // software renderer. Keep the outline and fill on one rounded shape.
         // No external shadow here: the window ends exactly at the capsule.
-        border-radius: min(19px * root.u, self.width / 2, self.height / 2);
+        border-radius: root.docked ? 0px : min(19px * root.u, self.width / 2, self.height / 2);
         clip: true;
         opacity: (100.0 - root.ui_opacity) / 100.0;
-        background: root.ui_light ? #edf2f8 : #202c36;
-        border-width: max(1px, 0.7px * root.u);
-        border-color: root.is_listening ? #46c5b194 : (root.is_processing ? #ac98df96 : root.c_edge);
+        background: root.docked ? transparent : root.ui_light ? SettingsColors.pale : SettingsColors.floating;
+        border-width: root.docked ? 0px : max(1px, 0.7px * root.u);
+        border-color: root.is_listening ? SettingsColors.mic.with-alpha(60%) : (root.is_processing ? #ac98df96 : root.c_edge);
+
+        if root.docked : Image {
+            width: 100%;
+            height: 100%;
+            image-fit: fill;
+            source: root.dock_edge == 1 ? @image-url("icons/visor-left.svg")
+                : root.dock_edge == 2 ? @image-url("icons/visor-right.svg")
+                : root.dock_edge == 3 ? @image-url("icons/visor-top.svg")
+                : @image-url("icons/visor-bottom.svg");
+            colorize: root.ui_light ? SettingsColors.pale : SettingsColors.visor;
+        }
 
         if !root.dock_hidden && (root.is_listening || root.is_processing) : VoiceEdge {
             vertical: root.eff_vertical;
             reverse-edge: root.dock_edge == 2 || root.dock_edge == 4;
-            x: (self.vertical ? 1px : 17px) * root.u;
-            y: (self.vertical ? 17px : 1px) * root.u;
+            x: (self.vertical ? 1px : root.docked ? 36px : 17px) * root.u;
+            y: (self.vertical ? (root.docked ? 36px : 17px) : 1px) * root.u;
             width: parent.width - 2 * self.x;
             height: parent.height - 2 * self.y;
             level: root.audio_level;
@@ -197,7 +212,8 @@ export component IslandWindow inherits Window {
         // ==============================================================
         // ПРИЛЕПЛЕННЫЙ ВЫСТУП (островок спрятан — торчит только язычок)
         // ==============================================================
-        if root.dock_hidden : Rectangle {
+        if root.dock_hidden || root.reveal < 1 : Rectangle {
+            opacity: clamp((120px - (root.dock_vertical ? parent.height : parent.width) / root.u) / 56px, 0, 1);
             width: 100%;
             height: 100%;
 
@@ -209,32 +225,21 @@ export component IslandWindow inherits Window {
                 activate => { root.expand_dock(); }
             }
 
-            // Три точки-«ручки» по центру выступа + подсветка при наведении.
             Rectangle {
-                width: 100%;
-                height: 100%;
-                background: touch_tab.has-hover ? #ffffff10 : transparent;
-                border-radius: capsule.border-radius;
-
-                // Grip dots are positioned manually: Slint layouts align along
-                // the main axis only, which previously pinned them to the edge.
-                if root.dock_vertical : Rectangle {
-                    Rectangle { x: (5.5px * root.u); y: (22px * root.u); width: (3px * root.u); height: (3px * root.u); border-radius: (1.5px * root.u); background: root.c_grip; }
-                    Rectangle { x: (5.5px * root.u); y: (30px * root.u); width: (3px * root.u); height: (3px * root.u); border-radius: (1.5px * root.u); background: root.c_grip; }
-                    Rectangle { x: (5.5px * root.u); y: (38px * root.u); width: (3px * root.u); height: (3px * root.u); border-radius: (1.5px * root.u); background: root.c_grip; }
-                }
-                if !root.dock_vertical : Rectangle {
-                    Rectangle { x: (22px * root.u); y: (5.5px * root.u); width: (3px * root.u); height: (3px * root.u); border-radius: (1.5px * root.u); background: root.c_grip; }
-                    Rectangle { x: (30px * root.u); y: (5.5px * root.u); width: (3px * root.u); height: (3px * root.u); border-radius: (1.5px * root.u); background: root.c_grip; }
-                    Rectangle { x: (38px * root.u); y: (5.5px * root.u); width: (3px * root.u); height: (3px * root.u); border-radius: (1.5px * root.u); background: root.c_grip; }
-                }
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: (root.dock_vertical ? 3px : 24px) * root.u;
+                height: (root.dock_vertical ? 24px : 3px) * root.u;
+                border-radius: 1.5px * root.u;
+                background: root.ui_light ? SettingsColors.deep : SettingsColors.mic;
             }
         }
 
         // ==============================================================
         // ОБЫЧНАЯ КАПСУЛА (островок или раскрытый прилепленный вид)
         // ==============================================================
-        if !root.dock_hidden : Rectangle {
+        if root.reveal > 0 : Rectangle {
+            opacity: root.reveal;
             width: 100%;
             height: 100%;
 
@@ -360,7 +365,7 @@ export component IslandWindow inherits Window {
                     height: (4 + 15 * gain * (root.is_listening ? clamp(root.audio_level, 0, 1) : 0)) * 1px * root.u;
                     x: (parent.width - self.width) / 2 + (index - 2) * 5px * root.u;
                     y: (parent.height - self.height) / 2;
-                    background: root.ui_light ? #176b59 : #91e6ce;
+                    background: root.ui_light ? SettingsColors.deep : SettingsColors.accent;
                     border-radius: self.width / 2;
                     animate height { duration: root.motion ? 90ms : 0ms; }
                 }

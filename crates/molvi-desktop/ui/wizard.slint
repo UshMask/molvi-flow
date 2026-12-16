@@ -1,7 +1,8 @@
 import { QuickSetup } from "quick-setup.slint";
 import { MicrophoneMeter } from "voice-feedback.slint";
 import { LayoutTextInput, LineEdit } from "editors.slint";
-import { Button, CheckBox, Palette } from "std-widgets.slint";
+import { Button, Palette } from "std-widgets.slint";
+import { CheckBox } from "form-controls.slint";
 import { ActionArea } from "action-area.slint";
 import { SettingsAction, SettingsColors, SettingsCard } from "settings-controls.slint";
 export component WizardWindow inherits Window {
@@ -227,25 +228,25 @@ export component WizardWindow inherits Window {
                     spacing: 1px;
                     Text {
                         text: "Molvi Flow";
-                        color: #ffffff;
+                        color: SettingsColors.text;
                         font-size: 15px;
                         font-weight: 800;
                     }
                     Text {
                         text: "Расширенная настройка";
-                        color: #a1adb8;
-                        font-size: 11px;
+                        color: SettingsColors.muted;
+                        font-size: 12px;
                     }
                 }
             }
 
-            Text { text: "Шаг " + (root.current_step + 1 + (root.current-step > 1 || (root.current-step == 1 && root.advanced-setup) ? 1 : 0)) + " из 9"; color: #a1adb8; vertical-alignment: center; }
+            Text { text: "Шаг " + (root.current_step + 1 + (root.current-step > 1 || (root.current-step == 1 && root.advanced-setup) ? 1 : 0)) + " из 9"; color: SettingsColors.muted; vertical-alignment: center; }
         }
 
         // Thin divider
         Rectangle {
             height: 1px;
-            background: #363e46;
+            background: SettingsColors.border;
         }
 
         // ============================================================
@@ -334,13 +335,13 @@ export component WizardWindow inherits Window {
                 spacing: 3px;
                 Text {
                     text: "Где распознавать и обрабатывать речь?";
-                    color: #ffffff;
+                    color: SettingsColors.text;
                     font-size: 16px;
                     font-weight: 700;
                 }
                 Text {
                     text: "Выберите, где распознавать аудио. Перевод и обработку текста можно настроить отдельно.";
-                    color: #a1adb8;
+                    color: SettingsColors.muted;
                     font-size: 12px;
                 }
             }
@@ -354,9 +355,9 @@ export component WizardWindow inherits Window {
                     clicked => { if root.quick_available { root.use_local_engine = true; } }
                     Rectangle {
                         border-radius: 10px;
-                        background: root.use_local_engine ? #20262c : #20262c;
+                        background: root.use_local_engine ? SettingsColors.surface : SettingsColors.surface;
                         border-width: root.use_local_engine ? 2px : 1px;
-                        border-color: root.use_local_engine ? #73e5b1 : #363e46;
+                        border-color: root.use_local_engine ? SettingsColors.accent : SettingsColors.border;
 
                         VerticalLayout {
                             padding: 16px;
@@ -369,11 +370,11 @@ export component WizardWindow inherits Window {
                                     width: 100px;
                                     height: 20px;
                                     border-radius: 10px;
-                                    background: root.use_local_engine ? #73e5b133 : #242e3d;
+                                    background: root.use_local_engine ? SettingsColors.accent.with-alpha(20%) : SettingsColors.raised;
                                     Text {
                                         text: "На устройстве";
-                                        color: root.use_local_engine ? #73e5b1 : #a1adb8;
-                                        font-size: 9.5px;
+                                        color: root.use_local_engine ? SettingsColors.accent : SettingsColors.muted;
+                                        font-size: 12px;
                                         font-weight: 700;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
@@ -383,42 +384,42 @@ export component WizardWindow inherits Window {
 
                             Text {
                                 text: root.quick_available ? "На ПК · " + root.model_name : "Локальный движок недоступен";
-                                color: #ffffff;
+                                color: SettingsColors.text;
                                 font-size: 14px;
                                 font-weight: 700;
                             }
 
                             Text {
                                 text: "Распознавание выполняется на компьютере без API-ключа. Облачная обработка текста настраивается отдельно.";
-                                color: #b7c1ca;
-                                font-size: 11.5px;
+                                color: SettingsColors.secondary;
+                                font-size: 12px;
                                 wrap: word-wrap;
                             }
 
-                            Rectangle { height: 1px; background: #363e46; }
+                            Rectangle { height: 1px; background: SettingsColors.border; }
 
                             VerticalLayout {
                                 spacing: 4px;
-                                Text { text: "• Работает без интернета"; color: #a1adb8; font-size: 11px; }
-                                Text { text: "• Аудио остаётся на ПК"; color: #a1adb8; font-size: 11px; }
-                                Text { text: "• Загрузка модели один раз"; color: #a1adb8; font-size: 11px; }
+                                Text { text: "• Работает без интернета"; color: SettingsColors.muted; font-size: 12px; }
+                                Text { text: "• Аудио остаётся на ПК"; color: SettingsColors.muted; font-size: 12px; }
+                                Text { text: "• Загрузка модели один раз"; color: SettingsColors.muted; font-size: 12px; }
                             }
 
                             Rectangle {
                                 height: 32px;
                                 border-radius: 6px;
-                                background: #14181c;
+                                background: SettingsColors.sidebar;
                                 border-width: 1px;
-                                border-color: #263345;
+                                border-color: SettingsColors.border;
                                 HorizontalLayout {
                                     padding-left: 10px;
                                     padding-right: 10px;
                                     alignment: space-between;
-                                    Text { text: "Статус:"; color: #a1adb8; font-size: 11px; vertical-alignment: center; }
+                                    Text { text: "Статус:"; color: SettingsColors.muted; font-size: 12px; vertical-alignment: center; }
                                     Text {
                                         text: !root.quick_available ? "Нужна полная версия" : root.local_model_ready ? "✓ Модель установлена" : "Нужна загрузка";
-                                        color: root.local_model_ready ? #73e5b1 : #38bdf8;
-                                        font-size: 11px;
+                                        color: root.local_model_ready ? SettingsColors.accent : SettingsColors.info;
+                                        font-size: 12px;
                                         font-weight: 700;
                                         vertical-alignment: center;
                                     }
@@ -434,9 +435,9 @@ export component WizardWindow inherits Window {
                     clicked => { root.use_local_engine = false; }
                     Rectangle {
                         border-radius: 10px;
-                        background: !root.use_local_engine ? #20262c : #20262c;
+                        background: !root.use_local_engine ? SettingsColors.surface : SettingsColors.surface;
                         border-width: !root.use_local_engine ? 2px : 1px;
-                        border-color: !root.use_local_engine ? #73e5b1 : #363e46;
+                        border-color: !root.use_local_engine ? SettingsColors.accent : SettingsColors.border;
 
                         VerticalLayout {
                             padding: 16px;
@@ -449,11 +450,11 @@ export component WizardWindow inherits Window {
                                     width: 104px;
                                     height: 20px;
                                     border-radius: 10px;
-                                    background: !root.use_local_engine ? #73e5b133 : #242e3d;
+                                    background: !root.use_local_engine ? SettingsColors.accent.with-alpha(20%) : SettingsColors.raised;
                                     Text {
                                         text: "Нужен интернет";
-                                        color: !root.use_local_engine ? #73e5b1 : #a1adb8;
-                                        font-size: 9.5px;
+                                        color: !root.use_local_engine ? SettingsColors.accent : SettingsColors.muted;
+                                        font-size: 12px;
                                         font-weight: 700;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
@@ -463,52 +464,52 @@ export component WizardWindow inherits Window {
 
                             Text {
                                 text: "Облако · Groq Whisper";
-                                color: #ffffff;
+                                color: SettingsColors.text;
                                 font-size: 14px;
                                 font-weight: 700;
                             }
 
                             Text {
                                 text: "Аудио отправляется в Groq. Если включены облачный перевод или улучшение, их провайдер получает текст.";
-                                color: #b7c1ca;
-                                font-size: 11.5px;
+                                color: SettingsColors.secondary;
+                                font-size: 12px;
                                 wrap: word-wrap;
                             }
 
                             // API Key inputs
                             VerticalLayout {
                                 spacing: 6px;
-                                Text { text: "Ключ Groq для распознавания"; color: #a1adb8; font-size: 11px; }
+                                Text { text: "Ключ Groq для распознавания"; color: SettingsColors.muted; font-size: 12px; }
                                 Rectangle {
                                     height: 30px;
-                                    background: #14181c;
+                                    background: SettingsColors.sidebar;
                                     border-radius: 6px;
                                     border-width: 1px;
-                                    border-color: #363e46;
+                                    border-color: SettingsColors.border;
                                     LayoutTextInput {
                                         x: 8px;
                                         width: parent.width - 16px;
                                         text: root.groq_key;
-                                        color: #eceef1;
-                                        font-size: 11.5px;
+                                        color: SettingsColors.text;
+                                        font-size: 12px;
                                         vertical-alignment: center;
                                         edited => { root.groq_key = self.text; }
                                     }
                                 }
 
-                                Text { text: "Ключ RouterAI для текста (необязательно)"; color: #a1adb8; font-size: 11px; }
+                                Text { text: "Ключ RouterAI для текста (необязательно)"; color: SettingsColors.muted; font-size: 12px; }
                                 Rectangle {
                                     height: 30px;
-                                    background: #14181c;
+                                    background: SettingsColors.sidebar;
                                     border-radius: 6px;
                                     border-width: 1px;
-                                    border-color: #363e46;
+                                    border-color: SettingsColors.border;
                                     LayoutTextInput {
                                         x: 8px;
                                         width: parent.width - 16px;
                                         text: root.router_key;
-                                        color: #eceef1;
-                                        font-size: 11.5px;
+                                        color: SettingsColors.text;
+                                        font-size: 12px;
                                         vertical-alignment: center;
                                         edited => { root.router_key = self.text; }
                                     }
@@ -517,8 +518,8 @@ export component WizardWindow inherits Window {
 
                             Text {
                                 text: "Ключи хранятся в диспетчере учётных данных Windows";
-                                color: #52637a;
-                                font-size: 10px;
+                                color: SettingsColors.muted;
+                                font-size: 12px;
                             }
                         }
                     }
@@ -536,13 +537,13 @@ export component WizardWindow inherits Window {
                 spacing: 3px;
                 Text {
                     text: "Проверка микрофона и хоткеев";
-                    color: #ffffff;
+                    color: SettingsColors.text;
                     font-size: 16px;
                     font-weight: 700;
                 }
                 Text {
                     text: "Убедитесь, что микрофон реагирует на голос, и запомните ключевые сочетания клавиш.";
-                    color: #a1adb8;
+                    color: SettingsColors.muted;
                     font-size: 12px;
                 }
             }
@@ -550,9 +551,9 @@ export component WizardWindow inherits Window {
             // Microphone Test Box
             Rectangle {
                 border-radius: 10px;
-                background: #20262c;
+                background: SettingsColors.surface;
                 border-width: 1px;
-                border-color: #363e46;
+                border-color: SettingsColors.border;
                 height: 86px;
 
                 VerticalLayout {
@@ -561,7 +562,7 @@ export component WizardWindow inherits Window {
 
                     HorizontalLayout {
                         alignment: space-between;
-                        Text { text: "🎙️ Микрофон по умолчанию"; color: #eceef1; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "🎙️ Микрофон по умолчанию"; color: SettingsColors.text; font-size: 12px; font-weight: 700; vertical-alignment: center; }
 
                         ActionArea {
                             width: 140px;
@@ -569,13 +570,13 @@ export component WizardWindow inherits Window {
                             clicked => { root.toggle_mic_test(); }
                             Rectangle {
                                 border-radius: 6px;
-                                background: root.is_testing_mic ? #ef444433 : #73e5b122;
+                                background: root.is_testing_mic ? #ef444433 : SettingsColors.accent.with-alpha(13%);
                                 border-width: 1px;
-                                border-color: root.is_testing_mic ? #ef4444 : #73e5b1;
+                                border-color: root.is_testing_mic ? #ef4444 : SettingsColors.accent;
                                 Text {
                                     text: root.is_testing_mic ? "⏹ Остановить тест" : "▶ Тест микрофона";
-                                    color: root.is_testing_mic ? #f87171 : #73e5b1;
-                                    font-size: 11px;
+                                    color: root.is_testing_mic ? SettingsColors.error : SettingsColors.accent;
+                                    font-size: 12px;
                                     font-weight: 700;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -590,13 +591,13 @@ export component WizardWindow inherits Window {
                         alignment: space-between;
                         Text {
                             text: root.mic_status != "" ? root.mic_status : root.is_testing_mic ? (root.mic_level > 0.06 ? "✓ Сигнал улавливается отлично!" : "Говорите что-нибудь в микрофон...") : "Нажмите «Тест микрофона», чтобы проверить индикатор громкости";
-                            color: root.mic_level > 0.06 ? #73e5b1 : #a1adb8;
-                            font-size: 11px;
+                            color: root.mic_level > 0.06 ? SettingsColors.accent : SettingsColors.muted;
+                            font-size: 12px;
                         }
                         if root.is_testing_mic : Text {
                             text: "Уровень: " + round(root.mic_level * 100) + "%";
-                            color: #a1adb8;
-                            font-size: 11px;
+                            color: SettingsColors.muted;
+                            font-size: 12px;
                             font-weight: 600;
                         }
                     }
@@ -606,16 +607,16 @@ export component WizardWindow inherits Window {
             // Hotkeys Cheat-Sheet Card
             Rectangle {
                 border-radius: 10px;
-                background: #20262c;
+                background: SettingsColors.surface;
                 border-width: 1px;
-                border-color: #363e46;
+                border-color: SettingsColors.border;
                 height: 120px;
 
                 VerticalLayout {
                     padding: 12px;
                     spacing: 8px;
 
-                    Text { text: "⌨️ Активные горячие клавиши"; color: #eceef1; font-size: 12px; font-weight: 700; }
+                    Text { text: "⌨️ Активные горячие клавиши"; color: SettingsColors.text; font-size: 12px; font-weight: 700; }
 
                     HorizontalLayout {
                         spacing: 12px;
@@ -627,14 +628,14 @@ export component WizardWindow inherits Window {
 
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "Голосовая диктовка:"; color: #b7c1ca; font-size: 11.5px; vertical-alignment: center; }
-                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: #14181c; Text { text: root.shortcut; overflow: elide; color: #73e5b1; font-weight: 700; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; } }
+                                Text { text: "Голосовая диктовка:"; color: SettingsColors.secondary; font-size: 12px; vertical-alignment: center; }
+                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: SettingsColors.sidebar; Text { text: root.shortcut; overflow: elide; color: SettingsColors.accent; font-weight: 700; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; } }
                             }
 
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "Умный HUD текста:"; color: #b7c1ca; font-size: 11.5px; vertical-alignment: center; }
-                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: #14181c; Text { text: root.hud_shortcut; overflow: elide; color: #73e5b1; font-weight: 700; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; } }
+                                Text { text: "Умный HUD текста:"; color: SettingsColors.secondary; font-size: 12px; vertical-alignment: center; }
+                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: SettingsColors.sidebar; Text { text: root.hud_shortcut; overflow: elide; color: SettingsColors.accent; font-weight: 700; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; } }
                             }
                         }
 
@@ -645,14 +646,14 @@ export component WizardWindow inherits Window {
 
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "Rewind (30 сек звука):"; color: #b7c1ca; font-size: 11.5px; vertical-alignment: center; }
-                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: #14181c; Text { text: "Alt + R"; color: #38bdf8; font-weight: 700; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; } }
+                                Text { text: "Rewind (30 сек звука):"; color: SettingsColors.secondary; font-size: 12px; vertical-alignment: center; }
+                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: SettingsColors.sidebar; Text { text: "Alt + R"; color: SettingsColors.info; font-weight: 700; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; } }
                             }
 
                             HorizontalLayout {
                                 alignment: space-between;
-                                Text { text: "История диктовок:"; color: #b7c1ca; font-size: 11.5px; vertical-alignment: center; }
-                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: #14181c; Text { text: "Alt + H"; color: #a1adb8; font-weight: 700; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; } }
+                                Text { text: "История диктовок:"; color: SettingsColors.secondary; font-size: 12px; vertical-alignment: center; }
+                                Rectangle { width: 90px; height: 22px; border-radius: 4px; background: SettingsColors.sidebar; Text { text: "Alt + H"; color: SettingsColors.muted; font-weight: 700; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; } }
                             }
                         }
                     }
@@ -663,21 +664,21 @@ export component WizardWindow inherits Window {
             Rectangle {
                 height: 34px;
                 border-radius: 8px;
-                background: #1a2536;
+                background: SettingsColors.sidebar;
                 border-width: 1px;
-                border-color: #2b3d56;
+                border-color: SettingsColors.border;
                 HorizontalLayout {
                     padding-left: 14px;
                     padding-right: 14px;
                     alignment: space-between;
                     Text {
                         text: "Сценарий: " + (root.selected_preset == 0 ? "«Чистая диктовка»" : (root.selected_preset == 1 ? "«Быстрый перевод»" : (root.selected_preset == 2 ? "«Кодер / Tech»" : "«Индивидуальный»"))) + " • " + (root.use_local_engine ? "Оффлайн GigaAM" : "Облако Groq");
-                        color: #38bdf8;
-                        font-size: 11.5px;
+                        color: SettingsColors.info;
+                        font-size: 12px;
                         font-weight: 600;
                         vertical-alignment: center;
                     }
-                    Text { text: "✓ Конфигурация готова"; color: #73e5b1; font-size: 11.5px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "✓ Конфигурация готова"; color: SettingsColors.accent; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                 }
             }
         }
@@ -686,8 +687,8 @@ export component WizardWindow inherits Window {
         if root.current_step == 0 : VerticalLayout {
             alignment: center; spacing: 20px;
             Text { text: "Выберите, как будет работать Molvi Flow"; color: SettingsColors.text; font-size: 24px; }
-            Text { text: "Выберите сценарий и распознавание. Проверку микрофона можно пропустить."; color: #b7c1ca; wrap: word-wrap; }
-            Text { text: "Локальная диктовка работает без облака. Контекст окна и передача контекста включаются отдельно."; color: #b7c1ca; wrap: word-wrap; }
+            Text { text: "Выберите сценарий и распознавание. Проверку микрофона можно пропустить."; color: SettingsColors.secondary; wrap: word-wrap; }
+            Text { text: "Локальная диктовка работает без облака. Контекст окна и передача контекста включаются отдельно."; color: SettingsColors.secondary; wrap: word-wrap; }
             if root.quick_available : HorizontalLayout {
                 alignment: start;
                 SettingsAction {
@@ -699,36 +700,36 @@ export component WizardWindow inherits Window {
         }
         if root.current_step == 4 : VerticalLayout {
             alignment: center; spacing: 18px;
-            Text { text: root.use_local_engine ? "Модель локального распознавания" : "Облачное распознавание"; color: #ffffff; font-size: 22px; }
+            Text { text: root.use_local_engine ? "Модель локального распознавания" : "Облачное распознавание"; color: SettingsColors.text; font-size: 22px; }
             Text { text: root.use_local_engine ? root.local_model_status : "Для облачного распознавания локальная модель не требуется. Аудио отправляется выбранному провайдеру."; color: SettingsColors.secondary; wrap: word-wrap; }
             if root.use_local_engine && !root.model_busy : Button { text: root.local_model_ready ? "Проверить модель" : "Скачать " + root.model_name; clicked => { root.request_model(false); } }
             if root.use_local_engine && !root.model_busy && !root.local_model_ready : Button { text: "Установить с диска…"; clicked => { root.request_model(true); } }
             if root.use_local_engine && root.model_busy && root.model_cancelable : Button { text: "Отменить загрузку"; clicked => { root.cancel_model(); } }
-            if root.use_local_engine : Text { text: "Загрузку можно завершить позже в настройках. Без модели локальная диктовка покажет ошибку и не переключится в облако."; color: #b7c1ca; wrap: word-wrap; }
+            if root.use_local_engine : Text { text: "Загрузку можно завершить позже в настройках. Без модели локальная диктовка покажет ошибку и не переключится в облако."; color: SettingsColors.secondary; wrap: word-wrap; }
         }
         if root.current_step == 5 : VerticalLayout {
             alignment: center; spacing: 18px;
-            Text { text: "Обработка и перевод — по желанию"; color: #ffffff; font-size: 22px; }
-            Text { text: "Для облачной обработки текста укажите ключ RouterAI. Другие варианты доступны в разделе «Настройки → Обработка текста»."; color: #b7c1ca; wrap: word-wrap; }
+            Text { text: "Обработка и перевод — по желанию"; color: SettingsColors.text; font-size: 22px; }
+            Text { text: "Для облачной обработки текста укажите ключ RouterAI. Другие варианты доступны в разделе «Настройки → Обработка текста»."; color: SettingsColors.secondary; wrap: word-wrap; }
             LineEdit { text <=> root.router_key; input-type: password; placeholder-text: "Ключ RouterAI (необязательно)"; }
             CheckBox { text: "Переводить результат"; checked <=> root.comp_translation; }
             Text { text: "Локальные правила работают без ключа. Для перевода выберите файл GGUF, локальный сервер или облачный сервис в настройках перевода."; color: SettingsColors.secondary; wrap: word-wrap; }
         }
         if root.current_step == 6 : VerticalLayout {
             alignment: center; spacing: 18px;
-            Text { text: "Проверьте правила текста"; color: #ffffff; font-size: 22px; }
+            Text { text: "Проверьте правила текста"; color: SettingsColors.text; font-size: 22px; }
             Text { text: "«Эээ привет ну это тест»"; color: SettingsColors.secondary; }
             Button { text: "Обработать пример"; clicked => { root.preview_sample(); } }
-            Text { text: root.sample_result; color: #ffffff; wrap: word-wrap; }
+            Text { text: root.sample_result; color: SettingsColors.text; wrap: word-wrap; }
             Text { text: "Пример показывает работу правил. Чтобы проверить диктовку после настройки, откройте Блокнот и скажите несколько слов, используя выбранную клавишу."; color: SettingsColors.secondary; wrap: word-wrap; }
         }
         if root.current_step == 7 : VerticalLayout {
             alignment: center; spacing: 18px;
-            Text { text: "Настройки готовы к сохранению"; color: #ffffff; font-size: 22px; }
+            Text { text: "Настройки готовы к сохранению"; color: SettingsColors.text; font-size: 22px; }
             Text { text: root.use_local_engine ? "Локальное распознавание · " + root.model_name : "Облачное распознавание"; color: SettingsColors.secondary; }
             Text { text: root.comp_autopaste ? "Вставлять результат в исходное приложение" : "Копировать результат в буфер обмена"; color: SettingsColors.secondary; }
-            Text { text: root.comp_history ? "История включена" : "История выключена"; color: #b7c1ca; }
-            Text { text: "Проверки, которые вы пропустили, не считаются пройденными. Настройки доступны через меню значка в трее."; color: #b7c1ca; wrap: word-wrap; }
+            Text { text: root.comp_history ? "История включена" : "История выключена"; color: SettingsColors.secondary; }
+            Text { text: "Проверки, которые вы пропустили, не считаются пройденными. Настройки доступны через меню значка в трее."; color: SettingsColors.secondary; wrap: word-wrap; }
         }
 
         // Bottom Navigation Bar
@@ -743,13 +744,13 @@ export component WizardWindow inherits Window {
                 clicked => { root.open_settings(); }
                 Rectangle {
                     border-radius: 6px;
-                    background: #20262c;
+                    background: SettingsColors.surface;
                     border-width: 1px;
-                    border-color: #363e46;
+                    border-color: SettingsColors.border;
                     Text {
                         text: "Все настройки";
-                        color: #a1adb8;
-                        font-size: 11.5px;
+                        color: SettingsColors.muted;
+                        font-size: 12px;
                         font-weight: 600;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -767,12 +768,12 @@ export component WizardWindow inherits Window {
                     clicked => { root.leave_microphone(); if root.current_step == 1 && root.advanced_setup { root.advanced_setup = false; } else { root.current_step -= 1; } }
                     Rectangle {
                         border-radius: 6px;
-                        background: #20262c;
+                        background: SettingsColors.surface;
                         border-width: 1px;
-                        border-color: #313d4f;
+                        border-color: SettingsColors.border;
                         Text {
                             text: "← Назад";
-                            color: #eceef1;
+                            color: SettingsColors.text;
                             font-size: 12px;
                             font-weight: 600;
                             horizontal-alignment: center;
@@ -790,7 +791,7 @@ export component WizardWindow inherits Window {
                         background: SettingsColors.accent;
                         Text {
                             text: "Далее →";
-                            color: #10271d;
+                            color: SettingsColors.on-accent;
                             font-size: 12px;
                             font-weight: 700;
                             horizontal-alignment: center;
@@ -826,7 +827,7 @@ export component WizardWindow inherits Window {
                         background: SettingsColors.accent;
                         Text {
                             text: "Сохранить и начать";
-                            color: #10271d;
+                            color: SettingsColors.on-accent;
                             font-size: 12px;
                             font-weight: 700;
                             horizontal-alignment: center;

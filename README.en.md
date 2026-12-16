@@ -8,13 +8,19 @@
 
 ![Live text above the Molvi Flow microphone](docs/media/draft.png)
 
-**[Download the Windows MSI](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/MolviFlow-0.1.4-windows-x64-setup.msi)** · [Portable ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/MolviFlow-0.1.4-windows-x64.zip) · [MSI SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/MolviFlow-0.1.4-windows-x64-setup.msi.sha256) · [ZIP SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/SHA256SUMS.txt)
+**[Download the Windows MSI](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/MolviFlow-0.1.5-windows-x64-setup.msi)** · [Portable ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/MolviFlow-0.1.5-windows-x64.zip) · [MSI SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/MolviFlow-0.1.5-windows-x64-setup.msi.sha256) · [ZIP SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/SHA256SUMS.txt)
 
-**[Android 8+ phone beta](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/MolviFlow-0.1.4-android.apk)** · [SHA-256 checksums](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/SHA256SUMS.txt)
+**[Android 8+ beta 0.1.4](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/MolviFlow-0.1.4-android.apk)** · [SHA-256 checksums](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/SHA256SUMS.txt)
 
 The experimental phone app supports offline Russian notes with GigaAM v3 and microphone streaming to a paired Windows PC. It installs alongside development builds and has its own data. This build has not been tested on a physical phone.
 
-## What’s new in 0.1.4
+## What’s new in 0.1.5
+
+Drag the island to any screen edge. Hover over the tab to expand it or pin the controls to keep them visible. In **Settings → Application → Appearance**, turn off automatic collapse or select a light or dark theme for all windows.
+
+![Light theme and island settings](docs/media/appearance-light.png)
+
+## Corrections and dictionary
 
 Correct the last phrase from the home screen and optionally update its history entry. After a short edit you can save a replacement for one Windows app or all apps. The dictionary can also suggest recurring terms from the last 100 dictations. Choose which terms to keep.
 
@@ -42,7 +48,7 @@ Correct the last phrase from the home screen and optionally update its history e
 
 Local recognition keeps audio on your computer. Optional cloud recognition sends audio to the selected provider. Cloud translation and editing may send text even with local recognition. Text history defaults to 30 days. Disabling history leaves previous entries intact. The most recent result stays in memory for recovery. See the [data guide in Russian](PRIVACY.md).
 
-This beta has no Windows publisher certificate. Compare `Get-FileHash .\MolviFlow-0.1.4-windows-x64-setup.msi -Algorithm SHA256` with the published checksum. If Windows reports missing MSVCP140 or VCRUNTIME140 files, install [Microsoft Visual C++ x64](https://aka.ms/vc14/vc_redist.x64.exe).
+This beta has no Windows publisher certificate. Compare `Get-FileHash .\MolviFlow-0.1.5-windows-x64-setup.msi -Algorithm SHA256` with the published checksum. If Windows reports missing MSVCP140 or VCRUNTIME140 files, install [Microsoft Visual C++ x64](https://aka.ms/vc14/vc_redist.x64.exe).
 
 The built-in beta channel checks an Ed25519 signature before updating the executable. Use the installer or a fresh ZIP for changes to other components. User settings, history and models are stored separately under `%APPDATA%\Molviflow`.
 

@@ -3119,7 +3119,7 @@ dependencies = [
 
 [[package]]
 name = "molvi-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3143,7 +3143,7 @@ dependencies = [
 
 [[package]]
 name = "molvi-desktop"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -3162,7 +3162,7 @@ dependencies = [
 
 [[package]]
 name = "molvi-mobile"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "jni 0.21.1",

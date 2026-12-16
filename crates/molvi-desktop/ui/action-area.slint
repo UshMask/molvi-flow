@@ -1,3 +1,4 @@
+import { SettingsColors } from "settings-controls.slint";
 // Shared pointer feedback for actionable controls. Layout and labels belong to callers.
 export component ActionArea inherits TouchArea {
     mouse-cursor: self.enabled ? pointer : default;
@@ -6,9 +7,9 @@ export component ActionArea inherits TouchArea {
         width: parent.width;
         height: parent.height;
         border-radius: 6px;
-        background: !root.enabled ? transparent : root.pressed ? #ffffff22 : root.has-hover ? #ffffff12 : transparent;
+        background: !root.enabled ? transparent : root.pressed ? SettingsColors.text.with-alpha(13%) : root.has-hover ? SettingsColors.text.with-alpha(7%) : transparent;
         border-width: root.has-hover && root.enabled ? 1px : 0px;
-        border-color: #ffffff35;
+        border-color: SettingsColors.text.with-alpha(20%);
         animate background { duration: 90ms; }
     }
 }

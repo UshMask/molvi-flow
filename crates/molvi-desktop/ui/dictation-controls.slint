@@ -10,7 +10,7 @@ component ActionSurface inherits Rectangle {
     accessible-label: label;
     accessible-enabled: enabled;
     accessible-action-default => { if root.enabled {root.clicked();} }
-    opacity: enabled ? 1 : 0.55;
+    opacity: enabled ? 1 : 0.78;
     border-color: SettingsColors.accent;
     border-width: keys.has-focus ? 1px : 0px;
     forward-focus: keys;
@@ -137,7 +137,7 @@ export component RecordAction inherits ActionSurface {
             Image {
                 width: 60px; height: 60px;
                 source: root.recording ? @image-url("icons/tabler/player-stop.svg") : @image-url("icons/tabler/microphone.svg");
-                colorize: #11221e;
+                colorize: root.recording ? #11221e : SettingsColors.on-accent;
             }
         }
         Meter { reverse: true; ink: root.ink; recording: root.recording; level: root.level; }

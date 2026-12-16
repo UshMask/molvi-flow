@@ -1,3 +1,4 @@
+import { SettingsColors } from "settings-controls.slint";
 // Decorative layers only. Capture and recognition own the values and lifetime.
 export component VoiceEdge inherits Rectangle {
     in property <float> level;
@@ -16,7 +17,7 @@ export component VoiceEdge inherits Rectangle {
     private property <length> depth: root.scale * (root.processing ? 6px : 3px + 9px * root.strength);
     private property <length> along: (root.axis - root.span) * root.position;
     private property <color> ink: root.processing
-        ? (root.light ? #6653a5 : #c1aeff) : (root.light ? #047b72 : #71f6d7);
+        ? (root.light ? #6653a5 : #c1aeff) : (root.light ? SettingsColors.deep : SettingsColors.accent.brighter(8%));
     clip: true;
     Rectangle {
         x: root.vertical ? (root.reverse-edge ? -self.width / 2 : root.width - self.width / 2) : root.along;
@@ -24,7 +25,8 @@ export component VoiceEdge inherits Rectangle {
         width: root.vertical ? 2 * root.depth : root.span;
         height: root.vertical ? root.span : 2 * root.depth;
         Image {
-            source: @image-url("icons/voice-halo.svg");
+            source: root.vertical ? @image-url("icons/voice-halo-vertical.svg")
+                : @image-url("icons/voice-halo.svg");
             image-fit: fill;
             width: parent.width;
             height: parent.height;
@@ -55,7 +57,7 @@ export component MicrophoneMeter inherits Rectangle {
         width: parent.width * root.value;
         height: parent.height;
         border-radius: min(self.width, self.height) / 2;
-        background: #67e7c2;
+        background: SettingsColors.mic;
     }
 }
 

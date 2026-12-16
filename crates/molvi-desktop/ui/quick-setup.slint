@@ -1,4 +1,5 @@
-import { CheckBox, ComboBox, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+import { CheckBox, ComboBox } from "form-controls.slint";
 import { MicrophoneMeter, ThinkingOrb } from "voice-feedback.slint";
 import { LineEdit } from "editors.slint";
 import { SettingsAction, SettingsCard, SettingsColors } from "settings-controls.slint";
@@ -165,7 +166,7 @@ export component QuickSetup inherits Rectangle {
                                 "Для загрузки нужно около " + root.model_size_mb + " МБ. Аудио останется на компьютере.";
                             color: SettingsColors.secondary; font-size: 14px; wrap: word-wrap;
                         }
-                        if root.model-busy || root.model-retry || (!root.local-model-ready && root.local-model-status != "Модель не установлена") : Text { text: root.local-model-status; color: root.model_retry ? #ffcf95 : SettingsColors.text; font-size: 14px; wrap: word-wrap; }
+                        if root.model-busy || root.model-retry || (!root.local-model-ready && root.local-model-status != "Модель не установлена") : Text { text: root.local-model-status; color: root.model_retry ? SettingsColors.warning : SettingsColors.text; font-size: 14px; wrap: word-wrap; }
                         if !root.local_model_ready && !root.model_busy : HorizontalLayout {
                             alignment: start; spacing: 10px;
                             SettingsAction {
@@ -252,7 +253,7 @@ export component QuickSetup inherits Rectangle {
                         if root.options-open : CheckBox {
                             text: "Подавлять фоновый шум при локальной диктовке"; checked <=> root.denoise;
                         }
-                        if root.mic-status != "" : Text { text: root.mic-status; color: #ffcf95; wrap: word-wrap; }
+                        if root.mic-status != "" : Text { text: root.mic-status; color: SettingsColors.warning; wrap: word-wrap; }
                     }
                 }
             }
@@ -309,7 +310,7 @@ export component QuickSetup inherits Rectangle {
                 }
             }
             if root.quick-step == 2 && root.mic-status != "" && !root.is-testing-mic
-                && root.trial-status == "" : Text { text: root.mic-status; color: #ffcf95; wrap: word-wrap; }
+                && root.trial-status == "" : Text { text: root.mic-status; color: SettingsColors.warning; wrap: word-wrap; }
             if root.quick-step == 2 : Rectangle { vertical-stretch: 1; }
             if root.first-setup && (root.quick-step == 1 || root.skipped-preparation) : CheckBox {
                 text: root.history-label; checked <=> root.keep-history;

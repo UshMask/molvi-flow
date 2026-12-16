@@ -52,7 +52,10 @@ class ChannelTest(unittest.TestCase):
         build.build(self.dest, self.archive, False)
         self.assertEqual((self.dest/'updates/molvi-desktop-2.0.1.exe').read_bytes(), b'MZsample')
         html = (self.dest / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('/v2.0.1/MolviFlow-2.0.1-android.apk', html)
+        phone = (build.SITE / 'android-version.txt').read_text().strip()
+        self.assertIn(f'/v{phone}/MolviFlow-{phone}-android.apk', html)
+        self.assertIn(f'/v{phone}/SHA256SUMS.txt', html)
+        self.assertNotIn('@ANDROID@', html)
         self.assertNotIn('@VERSION@', html)
         for screen in ['home', 'history', 'tools', 'words', 'preferences']:
             self.assertTrue((self.dest/'media'/f'{screen}.png').is_file())

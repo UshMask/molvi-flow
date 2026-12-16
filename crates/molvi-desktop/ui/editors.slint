@@ -1,3 +1,4 @@
+import { FieldOutline } from "form-controls.slint";
 // Standard editing shortcuts for Russian keyboard layout; ASCII stays with Slint.
 import { LineEdit as NativeLineEdit, TextEdit as NativeTextEdit } from "std-widgets.slint";
 
@@ -19,7 +20,7 @@ export component LayoutTextInput inherits TextInput {
     }
 }
 
-export component LineEdit inherits NativeLineEdit {
+component LocalLineEdit inherits NativeLineEdit {
     key-pressed(event) => {
         if event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.shift {
             if event.text == "м" || event.text == "М" {
@@ -37,7 +38,7 @@ export component LineEdit inherits NativeLineEdit {
     }
 }
 
-export component TextEdit inherits NativeTextEdit {
+component LocalTextEdit inherits NativeTextEdit {
     key-pressed(event) => {
         if event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.shift {
             if event.text == "м" || event.text == "М" {
@@ -53,4 +54,32 @@ export component TextEdit inherits NativeTextEdit {
         }
         return reject;
     }
+}
+
+export component LineEdit inherits Rectangle {
+    in property <bool> enabled <=> field.enabled;
+    in property <bool> read-only <=> field.read-only;
+    in property <string> placeholder-text <=> field.placeholder-text;
+    in property <length> font-size <=> field.font-size;
+    in-out property <string> text <=> field.text;
+    in property <InputType> input-type <=> field.input-type;
+    callback edited <=> field.edited;
+    accessible-role: none;
+    forward-focus: field;
+    VerticalLayout { field := LocalLineEdit { min-width: 0px; accessible-label: root.accessible-label; } }
+    FieldOutline { visible: !field.has-focus; }
+}
+
+export component TextEdit inherits Rectangle {
+    in property <bool> enabled <=> field.enabled;
+    in property <bool> read-only <=> field.read-only;
+    in property <string> placeholder-text <=> field.placeholder-text;
+    in property <length> font-size <=> field.font-size;
+    in-out property <string> text <=> field.text;
+    in property <TextWrap> wrap <=> field.wrap;
+    callback edited <=> field.edited;
+    accessible-role: none;
+    forward-focus: field;
+    VerticalLayout { field := LocalTextEdit { min-width: 0px; accessible-label: root.accessible-label; } }
+    FieldOutline { visible: !field.has-focus; }
 }

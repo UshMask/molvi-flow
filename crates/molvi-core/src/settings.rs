@@ -274,6 +274,8 @@ pub struct Settings {
     pub voice_commands_enabled: bool,
     pub show_island: bool,
     pub pin_island: bool,
+    pub collapse_island: bool,
+    /// Application theme. Legacy key: 0 inherits Windows, 1 dark, 2 light.
     pub island_theme: u8,
     pub island_scale: u16,
     pub island_opacity: u8,
@@ -361,6 +363,7 @@ impl Default for Settings {
             voice_commands_enabled: false,
             show_island: true,
             pin_island: false,
+            collapse_island: true,
             island_theme: 0,
             island_scale: 100,
             island_opacity: 0,
@@ -526,6 +529,7 @@ impl Settings {
                 defaults.voice_commands_enabled,
             ),
             show_island: read_bool(store, "show_island", defaults.show_island),
+            collapse_island: read_bool(store, "collapse_island", defaults.collapse_island),
             pin_island: match store.get_setting("pin_island") {
                 Ok(None) => read_bool(store, "island_pinned", defaults.pin_island),
                 Ok(Some(raw)) => parse_bool(&raw).unwrap_or(defaults.pin_island),
@@ -766,6 +770,10 @@ impl Settings {
             ("update_channel", normalized.update_channel.clone()),
             ("update_public_key", normalized.update_public_key.clone()),
             ("show_island", bool_to_setting(normalized.show_island)),
+            (
+                "collapse_island",
+                bool_to_setting(normalized.collapse_island),
+            ),
             ("pin_island", bool_to_setting(normalized.pin_island)),
             ("island_theme", normalized.island_theme.to_string()),
             ("island_scale", normalized.island_scale.to_string()),
@@ -1187,6 +1195,7 @@ mod tests {
         assert!(settings.update_public_key.is_empty());
         assert!(!settings.voice_commands_enabled);
         assert!(settings.show_island);
+        assert!(settings.collapse_island);
         assert!(!settings.pin_island);
         assert_eq!(settings.island_theme, 0);
         assert_eq!(settings.island_scale, 100);
@@ -1434,6 +1443,7 @@ mod tests {
             update_public_key: "test-update_public_key".into(),
             voice_commands_enabled: true,
             show_island: false,
+            collapse_island: false,
             pin_island: true,
             island_theme: 2,
             island_scale: 150,

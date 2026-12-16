@@ -1,0 +1,102 @@
+import { ComboBox as NativeComboBox, SpinBox as NativeSpinBox } from "std-widgets.slint";
+import { SettingsColors } from "settings-controls.slint";
+
+// A non-interactive outline keeps the native editor, focus ring and shortcuts.
+export component FieldOutline inherits Rectangle {
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: SettingsColors.field-border;
+}
+
+export component ComboBox inherits Rectangle {
+    in property <[string]> model <=> field.model;
+    in property <bool> enabled <=> field.enabled;
+    in-out property <int> current-index <=> field.current-index;
+    in-out property <string> current-value <=> field.current-value;
+    callback selected <=> field.selected;
+    accessible-role: none;
+    forward-focus: field;
+    VerticalLayout { field := NativeComboBox { min-width: 0px; accessible-label: root.accessible-label; } }
+    FieldOutline { visible: !field.has-focus; }
+}
+
+export component SpinBox inherits Rectangle {
+    in property <int> minimum <=> field.minimum;
+    in property <int> maximum <=> field.maximum;
+    in-out property <int> value <=> field.value;
+    forward-focus: field;
+    VerticalLayout { field := NativeSpinBox { min-width: 0px; } }
+    FieldOutline { visible: !field.has-focus; }
+}
+
+// The label and its background must change theme in the same frame.
+export component CheckBox inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    callback toggled();
+    height: max(18px, caption.preferred-height);
+    min-width: root.text == "" ? 18px : 30px + caption.preferred-width;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-label: root.text;
+    accessible-checked <=> root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.toggle(); }
+    forward-focus: keys;
+    function toggle() {
+        if root.enabled {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                if !event.repeat { root.toggle(); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    box := Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: root.enabled && (root.checked || mouse.has-hover) ? SettingsColors.accent : SettingsColors.field-border;
+        background: !root.enabled ? SettingsColors.raised
+            : root.checked ? (mouse.pressed ? SettingsColors.accent.darker(12%) : SettingsColors.accent)
+            : mouse.has-hover ? SettingsColors.active : SettingsColors.surface;
+        if keys.has-focus : Rectangle {
+            x: -3px; y: -3px; width: 24px; height: 24px;
+            border-radius: 6px; border-width: 1px; border-color: SettingsColors.accent;
+        }
+        if root.checked : Image {
+            source: @image-url("icons/checkmark.svg");
+            width: 15px; height: 15px;
+            colorize: root.enabled ? SettingsColors.on-accent : SettingsColors.disabled;
+        }
+    }
+    caption := Text {
+        x: 30px;
+        width: max(0px, parent.width - self.x);
+        height: 100%;
+        vertical-alignment: center;
+        color: root.enabled ? SettingsColors.text : SettingsColors.disabled;
+        text: root.text;
+        accessible-role: none;
+    }
+    mouse := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.toggle(); }
+    }
+}

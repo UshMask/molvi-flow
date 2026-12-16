@@ -1,14 +1,32 @@
+import { Palette } from "std-widgets.slint";
+
 export global SettingsColors {
-    out property <color> sidebar: #14181c;
-    out property <color> page: #1a1f24;
-    out property <color> surface: #20262c;
-    out property <color> raised: #2a3138;
-    out property <color> border: #363e46;
-    out property <color> text: #f0f3f5;
-    out property <color> secondary: #b7c1ca;
-    out property <color> muted: #a1adb8;
-    out property <color> accent: #73e5b1;
-    out property <color> active: #253b34;
+    out property <bool> light: false;
+    public function apply-theme(value: bool) {
+        light = value;
+        Palette.color-scheme = value ? ColorScheme.light : ColorScheme.dark;
+    }
+    out property <color> mic: #86dfc8;
+    out property <color> visor: #14232e;
+    out property <color> floating: #202c36;
+    out property <color> pale: #edf2f8;
+    out property <color> deep: #176b59;
+    out property <color> sidebar: light ? #edf1f4 : #14181c;
+    out property <color> page: light ? #f6f8fa : #1a1f24;
+    out property <color> surface: light ? #ffffff : #20262c;
+    out property <color> raised: light ? #e5ebef : #2a3138;
+    out property <color> field-border: light ? #8596a1 : #758693;
+    out property <color> disabled: light ? #536471 : #a6b1bc;
+    out property <color> border: light ? #cbd5dc : #363e46;
+    out property <color> text: light ? #17232c : #f0f3f5;
+    out property <color> secondary: light ? #425564 : #b7c1ca;
+    out property <color> muted: light ? #536675 : #a1adb8;
+    out property <color> accent: light ? #07694f : #73e5b1;
+    out property <color> on-accent: light ? #ffffff : #10271d;
+    out property <color> active: light ? #d6f1e7 : #253b34;
+    out property <color> warning: light ? #914308 : #ffcf95;
+    out property <color> error: light ? #a02932 : #f5a5a3;
+    out property <color> info: light ? #00689c : #38bdf8;
 }
 
 export component SettingsAction inherits Rectangle {
@@ -24,7 +42,7 @@ export component SettingsAction inherits Rectangle {
     border-radius: 8px;
     border-width: keys.has-focus || !navigation ? 1px : 0px;
     border-color: keys.has-focus ? SettingsColors.accent : primary ? transparent : SettingsColors.border;
-    background: primary ? (touch.pressed ? #5ace9a : touch.has-hover ? #8decc3 : SettingsColors.accent)
+    background: !root.enabled ? SettingsColors.raised : primary ? (touch.pressed ? SettingsColors.accent.darker(15%) : touch.has-hover ? SettingsColors.accent.brighter(10%) : SettingsColors.accent)
         : selected ? SettingsColors.active
         : touch.has-hover || keys.has-focus ? SettingsColors.raised
         : navigation ? transparent : SettingsColors.surface;
@@ -33,7 +51,6 @@ export component SettingsAction inherits Rectangle {
     accessible-label: label;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
-    opacity: root.enabled ? 1 : 0.48;
     forward-focus: keys;
 
     keys := FocusScope {
@@ -61,7 +78,7 @@ export component SettingsAction inherits Rectangle {
         width: parent.width - 28px;
         height: parent.height;
         text: root.label;
-        color: root.primary ? #10271d : root.selected ? SettingsColors.accent
+        color: !root.enabled ? SettingsColors.disabled : root.primary ? SettingsColors.on-accent : root.selected ? SettingsColors.accent
             : root.navigation ? SettingsColors.secondary : SettingsColors.text;
         font-size: 13px;
         font-weight: root.primary || root.selected ? 650 : 500;

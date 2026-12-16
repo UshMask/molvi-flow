@@ -13,12 +13,30 @@ impl Platform for Headless {
     }
 }
 
-pub(crate) fn snapshot(ui: &impl ComponentHandle, name: &str, w: u32, h: u32) {
+pub(crate) fn snapshot<'a, T: ComponentHandle + 'static>(ui: &'a T, name: &str, w: u32, h: u32)
+where
+    SettingsColors<'a>: slint::Global<'a, T>,
+{
     ui.window().set_size(PhysicalSize::new(w, h));
     ui.show().unwrap();
     let snap = ui.window().take_snapshot().unwrap();
     assert_eq!(snap.width(), w);
     assert_eq!(snap.height(), h);
+    if name.starts_with("visor-") {
+        let alpha = |x: u32, y: u32| snap.as_bytes()[((y * w + x) * 4 + 3) as usize];
+        let (long, depth) = (w.max(h), w.min(h));
+        let sample = |x, y| match name.as_bytes().last().unwrap() {
+            b'1' => alpha(y, x),
+            b'2' => alpha(w - 1 - y, x),
+            b'3' => alpha(x, y),
+            _ => alpha(x, h - 1 - y),
+        };
+        for x in [long / 12, long - 1 - long / 12] {
+            assert!(sample(x, 0) > 160, "{name}: detached shoulder");
+            assert_eq!(sample(x, depth - 1), 0, "{name}: square corner");
+        }
+        assert!(sample(long / 2, depth - 1) > 160, "{name}: empty visor");
+    }
     if name.contains("-idle")
         || name.contains("-upright")
         || name.starts_with("voice-record")
@@ -62,6 +80,63 @@ pub(crate) fn snapshot(ui: &impl ComponentHandle, name: &str, w: u32, h: u32) {
             snap.as_bytes(),
         )
         .unwrap();
+    }
+    // Optional paired captures use the same content and geometry in both themes.
+    if let Some(dir) = std::env::var_os("MOLVI_THEME_AUDIT") {
+        let colors = ui.global::<SettingsColors>();
+        let original = colors.get_light();
+        let any = ui as &dyn std::any::Any;
+        let island = any.downcast_ref::<IslandWindow>();
+        let preview = any.downcast_ref::<PreviewWindow>();
+        let settings = any.downcast_ref::<SettingsWindow>();
+        let old_index = settings.map(|w| w.get_theme_index());
+        let old_light = island
+            .map(|w| w.get_ui_light())
+            .or_else(|| preview.map(|w| w.get_ui_light()));
+        for (theme, light) in [("dark", false), ("light", true)] {
+            colors.invoke_apply_theme(light);
+            if let Some(w) = island {
+                w.set_ui_light(light);
+            }
+            if let Some(w) = preview {
+                w.set_ui_light(light);
+            }
+            if let Some(w) = settings {
+                w.set_theme_index(i32::from(light));
+            }
+            // Fluent checkboxes interpolate their label colour for 200 ms.
+            // Compare settled controls, retaining the first frame for flicker checks.
+            let initial = ui.window().take_snapshot().unwrap();
+            if island.is_none() && preview.is_none() {
+                let first = std::path::Path::new(&dir).join(format!("{theme}-first"));
+                std::fs::create_dir_all(&first).unwrap();
+                std::fs::write(
+                    first.join(format!("{name}-{w}x{h}.rgba")),
+                    initial.as_bytes(),
+                )
+                .unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                slint::platform::update_timers_and_animations();
+            }
+            let image = ui.window().take_snapshot().unwrap();
+            let folder = std::path::Path::new(&dir).join(theme);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join(format!("{name}-{w}x{h}.rgba")),
+                image.as_bytes(),
+            )
+            .unwrap();
+        }
+        colors.invoke_apply_theme(original);
+        if let Some(w) = island {
+            w.set_ui_light(old_light.unwrap());
+        }
+        if let Some(w) = preview {
+            w.set_ui_light(old_light.unwrap());
+        }
+        if let Some(w) = settings {
+            w.set_theme_index(old_index.unwrap());
+        }
     }
     ui.hide().unwrap();
 }
@@ -153,6 +228,41 @@ fn check_island_clicks() {
         }
     }
     ui.set_ui_scale(1.);
+    watch!(on_expand_dock, "expand");
+    for edge in 1..=4 {
+        ui.set_dock_edge(edge);
+        let point = |along, depth| {
+            if edge <= 2 {
+                (depth, along)
+            } else {
+                (along, depth)
+            }
+        };
+        for expanded in [false, true] {
+            ui.set_dock_expanded(expanded);
+            ui.set_is_pinned(expanded);
+            let (w, h) = if expanded {
+                point(200, 42)
+            } else {
+                point(64, 14)
+            };
+            ui.window().set_size(PhysicalSize::new(w, h));
+            ui.show().unwrap();
+            ui.window().take_snapshot().unwrap();
+            let (x, y) = (w as f32 / 2., h as f32 / 2.);
+            assert_eq!(gesture(x, y, 9., 7.), "drag");
+            assert_eq!(
+                click(x, y, PointerEventButton::Left),
+                if expanded { "mic" } else { "expand" }
+            );
+            if expanded {
+                let (x, y) = point(67, 21);
+                assert_eq!(click(x as f32, y as f32, PointerEventButton::Left), "pin");
+            }
+            ui.hide().unwrap();
+        }
+    }
+    ui.set_dock_edge(0);
     ui.set_is_vertical(false);
     ui.set_is_listening(true);
     ui.window().set_size(PhysicalSize::new(236, 38));
@@ -226,7 +336,11 @@ fn headless_workflows() {
         for edge in 1..=4 {
             capsule.set_dock_edge(edge);
             let (w, h) = if edge <= 2 { (14, 64) } else { (64, 14) };
-            snapshot(&capsule, &format!("capsule-{theme}-tab-{edge}"), w, h);
+            capsule.set_dock_expanded(false);
+            snapshot(&capsule, &format!("visor-{theme}-tab-{edge}"), w, h);
+            capsule.set_dock_expanded(true);
+            let (w, h) = if edge <= 2 { (42, 200) } else { (200, 42) };
+            snapshot(&capsule, &format!("visor-{theme}-idle-{edge}"), w, h);
         }
         capsule.set_dock_edge(0);
     }
@@ -363,6 +477,29 @@ fn headless_workflows() {
     ] {
         ui.set_active_tab(index);
         snapshot(&ui, screen, 936, 672);
+    }
+    let theme_ui = SettingsWindow::new().unwrap();
+    for (theme, name) in [(2, "light"), (1, "dark")] {
+        let custom = Settings {
+            collapse_island: false,
+            island_theme: theme,
+            ..Settings::default()
+        };
+        apply_settings_to_ui(&theme_ui, &custom);
+        assert!(!theme_ui.get_collapse_island());
+        assert_eq!(theme_ui.get_theme_index(), i32::from(theme - 1));
+        theme_ui
+            .global::<SettingsColors>()
+            .invoke_apply_theme(theme == 2);
+        let colors = theme_ui.global::<SettingsColors>();
+        assert_eq!(
+            colors.get_page().red() > colors.get_text().red(),
+            theme == 2
+        );
+        for (tab, screen) in [(5, "appearance"), (0, "home"), (11, "preferences")] {
+            theme_ui.set_active_tab(tab);
+            snapshot(&theme_ui, &format!("{screen}-{name}"), 936, 672);
+        }
     }
     ui.set_active_tab(10);
     snapshot(&ui, "tools-small", 820, 620);
@@ -540,15 +677,26 @@ fn headless_workflows() {
     snapshot(&captions, "captions", 740, 322);
     let hud = HudWindow::new().unwrap();
     hud.set_motion(false);
+    snapshot(&hud, "hud-toolbar", 396, 44);
+    hud.set_is_loading(true);
+    hud.set_speculative_draft("Готовлю черновик сообщения".into());
+    snapshot(&hud, "hud-draft", 430, 86);
+    hud.set_is_loading(false);
     hud.set_has_result(true);
     hud.set_current_mode("Проверьте поле перед повторной вставкой".into());
     hud.set_delivery_error("Проверьте результат. Полный текст скопирован.".into());
     hud.set_final_result(text.into());
     snapshot(&hud, "hud", 430, 214);
+    hud.set_can_apply(true);
+    hud.set_delivery_error("".into());
+    snapshot(&hud, "hud-ready", 430, 154);
     let context = ContextWindow::new().unwrap();
     context.set_collect_app(true);
     context.set_profiles(ModelRc::new(VecModel::from(vec!["Новый профиль".into()])));
     snapshot(&context, "context", 660, 650);
+    context.set_advanced(true);
+    snapshot(&context, "context-advanced", 660, 650);
+    snapshot(&DiagnosticsWindow::new().unwrap(), "diagnostics", 640, 360);
 }
 
 fn check_home_navigation(ui: &SettingsWindow) {

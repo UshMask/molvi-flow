@@ -2,18 +2,20 @@
 
 [Русский](README.md) · [Website](https://ushmask.github.io/molvi-flow/) · [Release notes](https://github.com/UshMask/molvi-flow/releases) · [Roadmap](ROADMAP.md)
 
-**Offline voice typing for Windows x64.** Place the cursor in any editable field. Hold **Right Alt**, speak and release to insert your text. The desktop interface currently uses Russian. The local GigaAM v4 model supports Russian and English speech.
+**Accurate Russian dictation with Sber’s GigaAM v4.** Hold **Right Alt** to see a live draft and release to insert your text. Move or pin the floating controls and collapse the draft whenever you like. Russian and English recognition runs offline after model setup. The Windows interface is in Russian.
+
+[Sber’s full-context Russian benchmark](https://huggingface.co/ai-sage/GigaAM-v4#russian-wer-) reports **6.33% mean word error rate for GigaAM v4 CTC** and **16.01% for Whisper large-v3** with automatic language detection. Molvi Flow runs a compact INT8 version. [Our local checks](docs/ASR-BENCHMARK.md) cover that version separately.
 
 ![Live text above the Molvi Flow microphone](docs/media/draft.png)
 
-**[Download the Windows installer](https://github.com/UshMask/molvi-flow/releases/download/v0.1.2/MolviFlow-0.1.2-windows-x64-setup.exe)** · [Portable ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.2/MolviFlow-0.1.2-windows-x64.zip) · [SHA-256 checksums](https://github.com/UshMask/molvi-flow/releases/download/v0.1.2/SHA256SUMS.txt)
+**[Download the Windows installer](https://github.com/UshMask/molvi-flow/releases/download/v0.1.3/MolviFlow-0.1.3-windows-x64-setup.exe)** · [Portable ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.3/MolviFlow-0.1.3-windows-x64.zip) · [SHA-256 checksums](https://github.com/UshMask/molvi-flow/releases/download/v0.1.3/SHA256SUMS.txt)
 
 ## First dictation
 
 1. Close any running copy from the system tray. Run the installer for the current Windows user. For the portable edition, extract the entire ZIP and run `molvi-desktop.exe`. Keep DirectML.dll and the other files together.
 2. Open **Пример без микрофона** to explore the demo without recording. Choose **К настройке** to return to setup. Test your microphone with **Проверить микрофон**. Choose Right Alt, F8 or Right Ctrl. Disable history here if preferred.
 3. Choose **Скачать модель** to get GigaAM v4 (about 243 MB). A complete local model folder can also be imported. Local dictation works without an API key after setup.
-4. Choose **Записать фразу**, speak and stop. The test stays in the wizard. Click **Готово**, open Notepad and hold your chosen key to dictate. Press Esc to cancel.
+4. Choose **Записать фразу**, read the sample and compare the transcript. The test stays in the wizard. Click **Готово**, open Notepad and hold your chosen key to dictate. Press Esc to cancel.
 
 ![First-run keyboard and microphone settings](docs/media/quick-mic.png)
 
@@ -30,7 +32,7 @@
 
 Local recognition keeps audio on your computer. Optional cloud recognition sends audio to the selected provider. Cloud translation and editing may send text even with local recognition. Text history defaults to 30 days. Disabling history leaves previous entries intact. The most recent result stays in memory for recovery. See the [data guide in Russian](PRIVACY.md).
 
-This beta has no Windows publisher certificate. Compare `Get-FileHash .\MolviFlow-0.1.2-windows-x64-setup.exe -Algorithm SHA256` with the published checksum. If Windows reports missing MSVCP140 or VCRUNTIME140 files, install [Microsoft Visual C++ x64](https://aka.ms/vc14/vc_redist.x64.exe).
+This beta has no Windows publisher certificate. Compare `Get-FileHash .\MolviFlow-0.1.3-windows-x64-setup.exe -Algorithm SHA256` with the published checksum. If Windows reports missing MSVCP140 or VCRUNTIME140 files, install [Microsoft Visual C++ x64](https://aka.ms/vc14/vc_redist.x64.exe).
 
 The built-in beta channel checks an Ed25519 signature before updating the executable. Use the installer or a fresh ZIP for changes to other components. User settings, history and models are stored separately under `%APPDATA%\Molviflow`.
 

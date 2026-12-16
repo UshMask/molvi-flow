@@ -221,14 +221,34 @@ impl MicrophoneTest {
                     ui.set_trial_busy(false);
                     match result {
                         Ok(text) => {
+                            ui.set_trial_status(trial_feedback(&text).into());
                             ui.set_trial_text(text.into());
-                            ui.set_trial_status("Фраза распознана".into());
                         }
                         Err(error) => ui.set_trial_status(error.to_string().into()),
                     }
                 }
             });
         });
+    }
+}
+
+pub(super) const TRIAL_PHRASE: &str = "Встреча в пятницу в десять утра";
+
+/// Compare only the suggested sentence. Do not assign an accuracy score to
+/// arbitrary dictation, or rewrite the user's transcript to make it match.
+pub(super) fn trial_feedback(text: &str) -> &'static str {
+    let normalized = text.trim().trim_end_matches(['.', '!', '?']).to_lowercase();
+    let same = normalized
+        .split_whitespace()
+        .map(|word| match word {
+            "10" | "10:00" => "десять",
+            word => word,
+        })
+        .eq(TRIAL_PHRASE.to_lowercase().split_whitespace());
+    if same {
+        "Все слова совпали с примером"
+    } else {
+        "Сверьте с тем, что сказали. Можно повторить запись."
     }
 }
 
@@ -256,6 +276,26 @@ pub(super) async fn recognize_trial(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trial_compares_the_example_without_grading_other_speech() {
+        let matched = super::trial_feedback(super::TRIAL_PHRASE);
+        assert!(matched.contains("совпали"));
+        for text in [
+            "встреча В пятницу в 10 утра!",
+            "Встреча  в пятницу в 10:00 утра.",
+        ] {
+            assert_eq!(super::trial_feedback(text), matched);
+        }
+        for text in [
+            "Встреча в пятницу в 11 утра.",
+            "Встреча в пятницу в 10:30 утра",
+            "Другая фраза",
+            "",
+        ] {
+            assert_ne!(super::trial_feedback(text), matched);
+        }
+    }
+
     /// Manual QA only. Use a disposable QA profile with GigaAM v4 installed.
     /// Say "Завтра утром проверим программу". Never log the transcript.
     #[cfg(feature = "local-ai")]

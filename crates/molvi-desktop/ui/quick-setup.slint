@@ -47,6 +47,8 @@ export component QuickSetup inherits Rectangle {
     in property <bool> trial_busy;
     in property <string> trial_status;
     in property <string> trial_text;
+    in property <string> trial_reference;
+    in property <bool> is_v4;
     private property <string> shortcut_label: root.shortcut == "Right Alt" ? "Правый Alt"
         : root.shortcut == "Right Ctrl" ? "Правый Ctrl" : root.shortcut;
 
@@ -85,6 +87,18 @@ export component QuickSetup inherits Rectangle {
                         vertical-alignment: center;
                     }
                 }
+                if root.quick_step < 2 : VerticalLayout {
+                    vertical-stretch: 0;
+                    spacing: 10px;
+                    Rectangle { height: 1px; background: SettingsColors.border; }
+                    Text { text: root.is_v4 ? "GigaAM v4" : root.model_name;
+                        color: SettingsColors.accent; font-size: 17px; font-weight: 650; wrap: word-wrap; }
+                    Text { text: root.is_v4 ? "Модель Сбера для русской и английской речи." : root.model_languages;
+                        color: SettingsColors.secondary; font-size: 13px; wrap: word-wrap; }
+                    Text { text: "Во время диктовки над островком виден черновик. После паузы слова могут уточняться.";
+                        color: SettingsColors.text; font-size: 13px; wrap: word-wrap; }
+                    IslandHint { icon: @image-url("icons/pin.svg"); label: "Перетащите островок и закрепите где удобно."; }
+                }
                 if root.quick_step == 2 : VerticalLayout {
                     vertical-stretch: 0;
                     padding-top: 12px;
@@ -113,13 +127,13 @@ export component QuickSetup inherits Rectangle {
         }
         VerticalLayout {
             padding: 32px;
-            spacing: 16px;
+            spacing: root.quick_step == 2 ? 10px : 16px;
             horizontal-stretch: 1;
             HorizontalLayout {
                 height: 38px; spacing: 10px;
                 Text {
-                    text: root.quick_step == 0 ? "Микрофон и клавиша" : root.quick_step == 1 ? "Распознавание на компьютере" :
-                        root.trial_text == "" ? "Продиктуйте первую фразу" : "Первая фраза готова";
+                    text: root.quick_step == 0 ? "Микрофон и клавиша" : root.quick_step == 1 ? "Модель распознавания" :
+                        root.trial_text == "" ? "Проверьте точность" : "Сравните результат";
                     color: SettingsColors.text; font-size: 26px; font-weight: 650;
                     vertical-alignment: center; horizontal-stretch: 1;
                 }
@@ -201,7 +215,7 @@ export component QuickSetup inherits Rectangle {
             if root.quick_step == 2 : SettingsCard {
                 vertical-stretch: 0;
                 Text { text: root.shortcut_label; color: SettingsColors.accent; font-size: 20px; font-weight: 650; }
-                Text { text: root.shortcut_hint; color: SettingsColors.secondary; font-size: 14px; wrap: word-wrap; }
+                if root.trial_text == "" : Text { text: root.shortcut_hint; color: SettingsColors.secondary; font-size: 14px; wrap: word-wrap; }
                 if !root.trial_busy : HorizontalLayout {
                     alignment: start;
                     SettingsAction {
@@ -212,8 +226,8 @@ export component QuickSetup inherits Rectangle {
                     }
                 }
                 if root.is_testing_mic : MicrophoneMeter { level: root.mic_level; active: true; }
-                if root.trial_text == "" && !root.trial_busy : Text {
-                    text: "Скажите «Встреча в пятницу в десять утра».";
+                if !root.trial_busy : Text {
+                    text: (root.trial_text == "" ? "Скажите «" : "Пример «") + root.trial_reference + "»";
                     color: SettingsColors.text; font-size: 15px; wrap: word-wrap;
                 }
                 if root.trial_status != "" : HorizontalLayout {
@@ -223,16 +237,16 @@ export component QuickSetup inherits Rectangle {
                     Text { text: root.trial_status; color: SettingsColors.text; wrap: word-wrap; vertical-alignment: center; }
                 }
                 LineEdit { height: 38px; read-only: true; text: root.trial_text; placeholder-text: "Здесь появится распознанный текст"; }
-                Text { text: "Пробная фраза останется только в этом окне. В историю она не попадёт."; color: SettingsColors.muted; font-size: 13px; wrap: word-wrap; }
+                Text { text: "Проба остаётся в этом окне. Можно сказать и свою фразу."; color: SettingsColors.muted; font-size: 13px; wrap: word-wrap; }
             }
             if root.quick_step == 2 && root.trial_text != "" : SettingsCard {
                 vertical-stretch: 0;
                 Text { text: "Теперь попробуйте в Блокноте"; color: SettingsColors.text; font-size: 16px; font-weight: 600; }
                 Text {
-                    text: "Нажмите «Готово», поставьте курсор в поле ввода и продиктуйте новую фразу с помощью клавиши " + root.shortcut_label + ".";
+                    text: "Нажмите «Готово». В поле ввода начните диктовку клавишей " + root.shortcut_label + ".";
                     color: SettingsColors.secondary; font-size: 14px; wrap: word-wrap;
                 }
-                Text { text: "Если текст не появился, проверьте поле перед повторной вставкой через Alt + Shift + V."; color: SettingsColors.muted; font-size: 13px; wrap: word-wrap; }
+                Text { text: "Следите за текстом над островком. Если поле осталось пустым, повторите вставку через Alt + Shift + V."; color: SettingsColors.muted; font-size: 13px; wrap: word-wrap; }
             }
             if root.quick_step == 2 && root.first_setup : CheckBox { text: root.history_label; checked <=> root.keep_history; }
             Rectangle { vertical-stretch: 1; }

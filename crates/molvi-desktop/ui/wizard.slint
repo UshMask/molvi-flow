@@ -63,7 +63,8 @@ export component WizardWindow inherits Window {
     in-out property <bool> comp_code_protect: false;
     in-out property <bool> comp_autopaste: true;
     in-out property <bool> comp_clipboard: true;
-    in-out property <bool> comp_popup_hud: false;
+    in-out property <bool> comp_popup_hud: true;
+    in-out property <string> trial_reference;
     in-out property <bool> comp_history: true;
 
     // Engine settings
@@ -185,6 +186,8 @@ export component WizardWindow inherits Window {
         trial_busy: root.trial_busy;
         trial_status: root.trial_status;
         trial_text: root.trial_text;
+        trial_reference: root.trial_reference;
+        is_v4: root.model_index == 1;
     }
 
     if !root.quick_setup : VerticalLayout {
@@ -267,7 +270,7 @@ export component WizardWindow inherits Window {
                         root.comp_code_protect = false;
                         root.comp_autopaste = true;
                         root.comp_clipboard = true;
-                        root.comp_popup_hud = false;
+                        root.comp_popup_hud = true;
                         root.comp_history = true;
                     }
                     Rectangle {
@@ -411,7 +414,7 @@ export component WizardWindow inherits Window {
                         root.comp_code_protect = true;
                         root.comp_autopaste = true;
                         root.comp_clipboard = true;
-                        root.comp_popup_hud = false;
+                        root.comp_popup_hud = true;
                         root.comp_history = true;
                     }
                     Rectangle {
@@ -826,7 +829,7 @@ export component WizardWindow inherits Window {
                                 border-color: root.comp_popup_hud ? #20C75A : #293444;
                                 HorizontalLayout {
                                     padding-left: 10px; padding-right: 10px; alignment: space-between;
-                                    Text { text: "💬 Всплывающий HUD"; color: root.comp_popup_hud ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: "Текст над островком"; color: root.comp_popup_hud ? #ffffff : #8c9ba8; font-size: 11px; font-weight: 700; vertical-alignment: center; }
                                     Rectangle {
                                         width: 18px; height: 18px; border-radius: 4px;
                                         background: root.comp_popup_hud ? #20C75A : #1a222e;

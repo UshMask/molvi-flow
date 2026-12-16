@@ -341,12 +341,16 @@ export component SettingsWindow inherits Window {
                                 VerticalLayout {
                                     spacing: 4px; horizontal-stretch: 1;
                                     Text { text: root.home-activity != "" ? root.home-activity : root.home-shortcut; color: SettingsColors.text; font-size: 19px; font-weight: 650; overflow: elide; }
-                                    Text { text: "Сценарий  ·  " + root.home-scenario; color: SettingsColors.secondary; overflow: elide; }
+                                    Text { text: root.home-route; wrap: word-wrap; color: SettingsColors.accent; font-weight: 600; }
                                 }
-                                SettingsAction { label: "Сменить сценарий"; width: 158px; clicked => {root.open_scenarios();} }
+                                SettingsAction { label: "Островок и текст"; width: 158px; clicked => { root.active_tab = 5; } }
                             }
                             Rectangle { height: 1px; background: SettingsColors.border; }
-                            Text { text: root.home-route; wrap: word-wrap; color: SettingsColors.accent; font-weight: 600; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text { text: "Сценарий  ·  " + root.home-scenario; color: SettingsColors.secondary; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                                SettingsAction { label: "Сменить сценарий"; width: 158px; clicked => {root.open_scenarios();} }
+                            }
                             if root.home-timings != "" : Text { text: root.home-timings; color: SettingsColors.muted; font-size: 12px; wrap: word-wrap; }
                         }
                         HorizontalLayout {
@@ -738,9 +742,9 @@ export component SettingsWindow inherits Window {
                         Text { text: "Островок"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
                         CheckBox { text: "Показывать островок в режиме ожидания"; checked <=> root.show_island; }
                         CheckBox { text: "Закрепить островок после диктовки"; checked <=> root.pin_island; }
-                        CheckBox { text: "Показывать черновик над островком"; checked <=> root.live_preview; }
+                        CheckBox { text: "Показывать текст над островком во время диктовки"; checked <=> root.live_preview; }
                         Text {
-                            text: "Перетащите за любую кнопку. Правый щелчок в режиме ожидания снимет закрепление и скроет островок. Вернуть его можно через значок в трее.";
+                            text: "Для черновика нужна локальная модель. Перетащите островок за любую кнопку. Правый щелчок в режиме ожидания снимет закрепление и скроет островок. Вернуть его можно через значок в трее.";
                             wrap: word-wrap;
                             color: SettingsColors.secondary;
                         }

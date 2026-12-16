@@ -1,18 +1,20 @@
 [![Molvi Flow — голосовой ввод для Windows x64](docs/media/cover.png)](https://ushmask.github.io/molvi-flow/)
 
 [![Windows CI](https://github.com/UshMask/molvi-flow/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/UshMask/molvi-flow/actions/workflows/windows.yml)
-[![Открытая бета](https://img.shields.io/badge/beta-0.1.2-85e6c6)](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.2)
+[![Открытая бета](https://img.shields.io/badge/beta-0.1.3-85e6c6)](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.3)
 [![Лицензия](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-7dc7dc)](LICENSE-MIT)
 
 [Сайт и демо](https://ushmask.github.io/molvi-flow/) · [English guide](README.en.md) · [Инструкция](docs/quickstart.md) · [Планы](ROADMAP.md) · [Сборка](CONTRIBUTING.md)
 
 # Molvi Flow
 
-Поставьте курсор в нужное поле, удерживайте **правый Alt** и говорите. Когда отпустите клавишу, программа вставит текст. После установки модели GigaAM v4 диктовка на русском и английском работает локально без ключа API.
+**Точная диктовка с GigaAM v4 от Сбера.** Удерживайте **правый Alt** и следите за текстом над островком. Отпустите клавишу, чтобы вставить фразу. Островок можно перетащить, закрепить и свернуть черновик. После загрузки модели программа распознаёт русскую и английскую речь на вашем ПК без интернета.
+
+Почему GigaAM v4? В [тестах Сбера на русской речи](https://huggingface.co/ai-sage/GigaAM-v4#russian-wer-) средняя частота ошибок в словах составила **6,33% у GigaAM v4 CTC** и **16,01% у Whisper large-v3** с автоопределением языка. Это сравнение моделей на целых записях. В Molvi Flow используется компактная версия INT8. [Как мы проверяем её и словарь](docs/ASR-BENCHMARK.md).
 
 ## Скачать для Windows x64
 
-**[Скачать установщик Windows x64](https://github.com/UshMask/molvi-flow/releases/download/v0.1.2/MolviFlow-0.1.2-windows-x64-setup.exe)** · [Переносной ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.2/MolviFlow-0.1.2-windows-x64.zip) · [Бета 0.1.2 и SHA-256](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.2)
+**[Скачать установщик Windows x64](https://github.com/UshMask/molvi-flow/releases/download/v0.1.3/MolviFlow-0.1.3-windows-x64-setup.exe)** · [Переносной ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.3/MolviFlow-0.1.3-windows-x64.zip) · [Бета 0.1.3 и SHA-256](https://github.com/UshMask/molvi-flow/releases/tag/v0.1.3)
 
 Установщик добавит Molvi Flow в меню «Пуск». Для запуска без установки распакуйте весь ZIP в отдельную папку. Архивы **Source code** предназначены для разработчиков. У выпуска пока нет цифровой подписи издателя. Сверьте SHA-256 загрузки с `SHA256SUMS.txt` на странице выпуска.
 
@@ -24,7 +26,7 @@
 Откройте PowerShell в папке загрузки и выполните команду.
 
 ```powershell
-Get-FileHash .\MolviFlow-0.1.2-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\MolviFlow-0.1.3-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 Сравните все 64 символа с суммой для вашего файла. Для ZIP подставьте в команду его имя. Регистр букв не важен. Если суммы отличаются, не запускайте программу.
@@ -41,7 +43,7 @@ Get-FileHash .\MolviFlow-0.1.2-windows-x64-setup.exe -Algorithm SHA256
 
 1. Откройте Molvi Flow через «Пуск» или запустите `molvi-desktop.exe` из распакованного архива. Проверьте микрофон и выберите правый Alt, F8 или правый Ctrl.
 2. Установите GigaAM v4 для русского и английского языков. Загрузка занимает около 243 МБ. Есть [вариант установки с диска](docs/MODELS.md#установка-с-диска).
-3. Запишите пробную фразу в мастере. Нажмите «Готово», откройте Блокнот и продиктуйте новую фразу с помощью выбранной клавиши.
+3. Запишите пробную фразу и сравните результат с примером в мастере. Нажмите «Готово», откройте Блокнот и продиктуйте новую фразу с помощью выбранной клавиши.
 
 **Что хранится на компьютере?** Пробная фраза остаётся в мастере. Обычные диктовки по умолчанию сохраняются в локальной истории на 30 дней. Сохранение можно отключить при первом запуске. Последний результат доступен отдельно до очистки, замены или выхода.
 

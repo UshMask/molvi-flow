@@ -49,7 +49,7 @@ impl Default for OnboardingConfig {
             comp_code_protect: false,
             comp_autopaste: true,
             comp_clipboard: true,
-            comp_popup_hud: false,
+            comp_popup_hud: true,
             comp_history: true,
         }
     }
@@ -259,6 +259,17 @@ fn apply_with_credentials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_draft_is_on_for_new_presets_and_respects_an_explicit_opt_out() {
+        let store = HistoryStore::open_in_memory().unwrap();
+        let mut config = OnboardingConfig::default();
+        apply_with_credentials(&store, &config, |_, _| Ok(())).unwrap();
+        assert!(Settings::load(&store).live_preview);
+        config.comp_popup_hud = false;
+        apply_with_credentials(&store, &config, |_, _| Ok(())).unwrap();
+        assert!(!Settings::load(&store).live_preview);
+    }
 
     #[test]
     fn advanced_setup_preserves_the_displayed_model_across_engine_changes() {

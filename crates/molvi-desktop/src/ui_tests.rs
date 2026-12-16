@@ -317,7 +317,7 @@ fn headless_workflows() {
         "В четверг обсудим первую версию приложения и отправим коллегам заметки после встречи.";
     ui.set_home_shortcut("Удерживайте Right Alt".into());
     ui.set_home_scenario("Личная диктовка".into());
-    ui.set_home_route("GigaAM локально → вставка".into());
+    ui.set_home_route("GigaAM v4 CTC · локально → вставка".into());
     ui.set_last_text(text.into());
     ui.set_last_status("Ввод отправлен".into());
     assert_eq!(ui.get_active_tab(), 9);
@@ -594,7 +594,10 @@ fn check_wizard_workflow() {
     ui.set_first_setup(true);
     snapshot(&ui, "quick-trial", 850, 600);
     ui.set_trial_status("Фраза распознана".into());
-    ui.set_trial_text("Встреча в пятницу в десять утра.".into());
+    let trial = crate::microphone_test::TRIAL_PHRASE;
+    assert_eq!(ui.get_trial_reference(), trial);
+    ui.set_trial_status(crate::microphone_test::trial_feedback(trial).into());
+    ui.set_trial_text(format!("{trial}.").into());
     snapshot(&ui, "quick-success", 850, 600);
     ui.set_first_setup(false);
     ui.show().unwrap();

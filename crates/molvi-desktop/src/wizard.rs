@@ -566,6 +566,7 @@ pub(super) fn prepare_quick_wizard(
     );
     wizard.set_trial_status("".into());
     wizard.set_trial_text("".into());
+    wizard.set_trial_reference(crate::microphone_test::TRIAL_PHRASE.into());
     wizard.set_model_name(model.label().into());
     wizard.set_model_index(model.index() as i32);
     wizard.set_hud_shortcut(settings.selected_text_hotkey.clone().into());

@@ -101,9 +101,10 @@ pub fn route_label(settings: &Settings, scenario: Option<&Scenario>, mode: &str)
     };
     let local_endpoint =
         |url: &str| molvi_core::provider::Endpoint::parse(url).is_ok_and(|e| e.local);
+    let model = format!("{} · локально", settings.local_asr_model.label());
     let mut route = vec![
         if settings.use_local_engine || scenario.is_some_and(|s| s.local_only) {
-            "GigaAM локально"
+            model.as_str()
         } else if local_endpoint(&settings.stt_url) {
             "STT локально"
         } else {
@@ -923,7 +924,7 @@ mod tests {
             );
             assert_eq!(
                 route_label(&settings, scene, "RAW"),
-                "GigaAM локально → вставка"
+                format!("{} · локально → вставка", settings.local_asr_model.label())
             );
             let route = route_label(&settings, scene, "NO_POLISH");
             assert!(route.contains("перевод облако") && !route.contains("ИИ"));

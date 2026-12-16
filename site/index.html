@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Molvi Flow — голосовой ввод для Windows</title>
+<meta name="description" content="Диктуйте на русском и английском прямо в поле ввода. Локальное распознавание GigaAM, перевод, словарь и открытый исходный код.">
+<meta name="theme-color" content="#0b1016">
+<meta property="og:image" content="https://ushmask.github.io/molvi-flow/media/cover.png">
+<meta property="og:title" content="Molvi Flow — голосовой ввод для Windows">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<script src="demo.js" defer></script>
+</head>
+<body>
+<header class="wrap">
+<a href="./" class="brand"><img src="icon.png" alt="" width="34" height="34">Molvi Flow</a>
+<nav><a href="#demo">Возможности</a><a href="#start">Установка</a><a href="#faq">Вопросы</a></nav>
+<div class="external"><a href="https://github.com/UshMask/molvi-flow/blob/main/README.en.md" lang="en" aria-label="English guide">EN</a><a href="https://github.com/UshMask/molvi-flow">GitHub ↗</a></div>
+</header>
+<main>
+<section class="hero">
+<a class="version" href="https://github.com/UshMask/molvi-flow/releases/tag/v@VERSION@"><i></i>Открытая бета @VERSION@ <span>·</span> Windows x64</a>
+<h1>Говорите.<br><em>Текст появится сам.</em></h1>
+<p>Удерживайте правый Alt и диктуйте. Отпустите клавишу,<br class="wide"> и текст появится там, где стоит курсор.</p>
+<div class="actions">
+<a class="primary" href="@BASE@-setup.exe"><svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor"><path d="M1 1h8v8H1zM11 1h8v8h-8zM1 11h8v8H1zM11 11h8v8h-8z"/></svg>Скачать для Windows</a>
+<a class="secondary" href="@BASE@.zip">Переносной ZIP <span>↓</span></a>
+</div>
+<div class="scene" id="demo">
+<canvas aria-hidden="true"></canvas>
+<div class="draft"><span id="phrase">Встреча в пятницу в десять утра.</span><b></b></div>
+<button id="play" aria-label="Повторить демонстрацию" title="Повторить демонстрацию"><img src="media/island.png" width="264" height="57" alt="Островок Molvi Flow"></button>
+</div>
+<div class="modes" role="group" aria-label="Режим демонстрации">
+<button aria-pressed="true">Диктовка</button><button aria-pressed="false">Правка</button><button aria-pressed="false">Перевод</button>
+</div>
+<p class="note" id="explain">Пример без микрофона. Попробуйте переключить режим.</p>
+<noscript>Для интерактивного примера включите JavaScript. Скачать программу можно без него.</noscript>
+</section>
+<section class="about wrap">
+<article><span>01</span><h2>Диктуйте локально</h2><p>Модель GigaAM v4 распознаёт русскую и английскую речь на компьютере. После установки модели интернет для диктовки не нужен.</p></article>
+<article><span>02</span><h2>Добавляйте свои слова</h2><p>Укажите, как писать имя, термин или название проекта. В словаре можно задать правило для конкретного приложения.</p></article>
+<article><span>03</span><h2>Правьте и переводите</h2><p>Выделите фразу и нажмите Alt + U. Для обработки выберите локальную модель или подключите облачный сервис.</p></article>
+</section>
+<section id="start" class="wrap">
+<div><small>ПЕРВЫЙ ЗАПУСК</small><h2>От установки <br>до первой фразы</h2>
+<ol>
+<li><button aria-pressed="true">Выберите клавишу</button><p>Запустите установщик, откройте Molvi Flow через «Пуск». Проверьте микрофон и выберите удобную клавишу.</p></li>
+<li><button aria-pressed="false">Попробуйте на примере</button><p>В мастере есть примеры без записи. Посмотрите, как меняется фраза после исправления терминов.</p></li>
+<li><button aria-pressed="false">Продиктуйте первую фразу</button><p>Установите GigaAM v4 (около 243 МБ) и запишите пробную фразу. После мастера откройте Блокнот и удерживайте выбранную клавишу.</p></li>
+</ol></div>
+<figure><img id="shot" src="media/quick-mic.png" width="850" height="600" alt="Мастер выбора микрофона и клавиши"><figcaption>Мастер настройки Molvi Flow</figcaption></figure>
+</section>
+<section id="faq" class="wrap">
+<div><small>ПОМОЩЬ</small><h2>Частые вопросы</h2><a href="https://github.com/UshMask/molvi-flow/blob/main/docs/quickstart.md">Инструкция со скриншотами ↗</a></div>
+<div>
+<details><summary>Программа бесплатная?</summary><p>Да. Код открыт под MIT или Apache 2.0. Для локальной диктовки ключ не нужен. Если подключить облачные сервисы, у них могут быть свои тарифы.</p></details>
+<details><summary>Куда попадают голос и текст?</summary><p>При локальном распознавании аудио остаётся на компьютере. Облачные сервисы получают звук или текст, если вы их выбрали. По умолчанию история текстов хранится 30 дней. Сохранение можно отключить. <a href="https://github.com/UshMask/molvi-flow/blob/main/PRIVACY.md">Подробнее о данных</a></p></details>
+<details><summary>Что делать, если Windows показывает предупреждение?</summary><p>У этой беты пока нет сертификата издателя Windows. Сверьте SHA-256 файла по <a href="https://github.com/UshMask/molvi-flow/releases/tag/v@VERSION@">странице выпуска</a>. Если система сообщает об отсутствии MSVCP140 или VCRUNTIME140, понадобится <a href="https://aka.ms/vc14/vc_redist.x64.exe">Microsoft Visual C++ x64</a>.</p></details>
+<details><summary>Как обновиться?</summary><p>В версии 0.1.2 откройте «О программе» и нажмите «Проверить сейчас». Проверка при запуске включается отдельно. Обновление EXE требует подтверждения. Для замены всех компонентов завершите программу через трей и запустите новый установщик.</p></details>
+<details><summary>Где сообщить о проблеме?</summary><p>Опишите шаги в <a href="https://github.com/UshMask/molvi-flow/issues/new/choose">GitHub Issues</a> на вымышленном примере. Не прикладывайте личные записи и ключи. Для уязвимостей используйте <a href="https://github.com/UshMask/molvi-flow/security/advisories/new">закрытый отчёт</a>.</p></details>
+</div>
+</section></main>
+<footer class="wrap"><a class="brand" href="./"><img src="icon.png" alt="" width="28" height="28">Molvi Flow</a><a href="https://github.com/UshMask/molvi-flow/releases">Все выпуски</a><a href="https://github.com/UshMask/molvi-flow/blob/main/ROADMAP.md">Планы</a><a href="https://github.com/UshMask/molvi-flow">Исходный код ↗</a></footer>
+</body></html>

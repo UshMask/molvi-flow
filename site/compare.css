@@ -1,0 +1,30 @@
+.guide{max-width:1120px}
+.lead{padding:64px 0 48px}
+.lead h1{font-size:clamp(36px,5vw,60px);margin:16px 0}
+.lead p,.method p{max-width:720px;color:var(--secondary);font-size:18px;text-wrap:pretty}
+.guide section{padding:40px 0 56px;border-top:1px solid var(--line)}
+.guide h2{margin:0 0 24px;font-size:clamp(26px,3vw,36px)}
+.choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.choices article{display:flex;flex-direction:column;align-items:flex-start;background:var(--surface);border-radius:12px;padding:24px}
+.guide h3{line-height:1.24;font-size:22px}
+.guide dl{display:grid;grid-template-columns:96px 1fr;gap:12px;margin:20px 0 24px;line-height:1.45}
+.guide dt,.sources{font-size:14px;color:var(--muted)}
+.guide dt{line-height:24px}
+.guide dd{margin:0;color:var(--secondary)}
+.guide .local{color:var(--accent)}
+.sources{margin-top:auto}
+.guide a{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--muted)}
+.method p+p{margin-top:16px}
+@media(max-width:960px){
+  .guide{max-width:660px}
+  .choices{grid-template-columns:minmax(0,1fr)}
+  .lead,.guide section{padding:36px 0}
+}
+@media(max-width:540px){
+  .choices article{padding:16px}
+  .guide h3{font-size:20px}
+  .lead p,.method p{font-size:16px}
+  .guide dl{grid-template-columns:76px 1fr;font-size:15px;gap:8px;margin:16px 0}
+  .guide dt{font-size:13px;line-height:22px}
+  .sources a{display:inline-block;padding:4px 0}
+}

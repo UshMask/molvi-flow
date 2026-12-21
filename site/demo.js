@@ -1,37 +1,97 @@
 'use strict';
 const $ = selector => document.querySelector(selector);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const steps = [...document.querySelectorAll('li button')];
-const scene = $('#demo'), rig = $('.rig'), handle = $('#play');
+const menu = $('#menu-toggle'), nav = $('#navigation');
+function setMenu(open) {
+  menu.setAttribute('aria-expanded', String(open));
+  nav.classList.toggle('open', open);
+}
+menu.addEventListener('click', () => {
+  const opening = menu.getAttribute('aria-expanded') !== 'true';
+  setMenu(opening);
+  if (opening) nav.querySelector('a').focus({preventScroll:true});
+});
+nav.addEventListener('click', () => setMenu(false));
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && nav.classList.contains('open')) {
+    setMenu(false);
+    menu.focus();
+  }
+});
+function closeOutside(event) {
+  if (!nav.contains(event.target) && !menu.contains(event.target)) setMenu(false);
+}
+document.addEventListener('click', closeOutside);
+document.addEventListener('focusin', closeOutside);
+matchMedia('(max-width: 960px)').addEventListener('change', () => setMenu(false));
+const steps = [...document.querySelectorAll('#start li button')];
+const scene = $('.scene'), rig = $('.rig'), handle = $('#play');
 const hint = $('#explain'), phrase = $('#phrase');
-const sample = 'Перенеси встречу в Zoom на пятницу.';
+const examples = {
+  chat: {title: 'Чат команды', prefix: 'Коллеги, добрый день. ', draft: 'Давайте встретимся в Zoom в пятницу.',
+    edit: 'Предлагаю созвониться в Zoom в пятницу.',
+    en: 'Let’s meet on Zoom on Friday.', enPrefix: 'Hi team. '},
+  mail: {title: 'Письмо клиенту', prefix: 'Анна, добрый день. ', draft: 'Пришлю смету завтра до обеда.',
+    edit: 'Отправлю вам смету завтра до обеда.',
+    en: 'I’ll send the estimate by noon tomorrow.', enPrefix: 'Hello Anna. '},
+  note: {title: 'Задачи на неделю', prefix: '• ', draft: 'Обновить инструкцию в GitHub.',
+    edit: 'Обновить документацию на GitHub.',
+    en: 'Update the guide on GitHub.', enPrefix: '• '}
+};
+const contexts = [...document.querySelectorAll('[data-scene]')];
+let current = examples.chat;
 let timer, drag, x = 0, y = 0, moved = false;
 function show(buttons, selected) {
   buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === selected)));
 }
-function play(sentence = sample) {
-  clearInterval(timer);
+function play(mode = 'dictate') {
+  clearTimeout(timer);
+  const dest = $('#inserted');
+  const sentence = mode === 'dictate' ? current.draft : current[mode];
+  $('#destination').textContent = current.title;
+  $('#prefix').textContent = mode === 'en' ? current.enPrefix : current.prefix;
+  $('#state').textContent = mode === 'en' ? 'Перевод' : mode === 'edit' ? 'Правка' : 'Диктовка';
+  dest.textContent = '';
+  scene.classList.add('speaking');
+  toggle();
   phrase.replaceChildren();
+  const finish = () => {
+    dest.textContent = sentence;
+    $('#state').textContent = 'Вставлено';
+    scene.classList.remove('speaking');
+    toggle();
+  };
+  if (reduced.matches) {
+    phrase.textContent = sentence;
+    finish();
+    return;
+  }
   const words = sentence.split(' ');
   function next() {
     const word = document.createElement('span');
     word.textContent = words.shift();
     phrase.append(word);
-    if (words.length) phrase.append(' ');
-    else clearInterval(timer);
+    if (words.length) {
+      phrase.append(' ');
+      timer = setTimeout(next, 310);
+    } else timer = setTimeout(finish, 580);
   }
-  if (reduced.matches) phrase.textContent = sentence;
-  else {
-    timer = setInterval(next, 320);
-    next();
-  }
+  next();
 }
+contexts.forEach((button, index) => {
+  button.onclick = () => {
+    current = examples[button.dataset.scene];
+    show(contexts, index);
+    replay();
+  };
+});
 function move(left, top) {
-  const maxX = Math.max(0, (scene.clientWidth - rig.offsetWidth) / 2 - 6);
+  const maxX = Math.max(0, (scene.clientWidth - rig.offsetWidth) / 2 - 3);
   const maxY = Math.max(0, (scene.clientHeight - rig.offsetHeight) / 2 - 6);
   x = Math.max(-maxX, Math.min(maxX, left));
   y = Math.max(-maxY, Math.min(maxY, top));
-  rig.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+  if (width && (!scene.classList.contains('speaking') || reduced.matches)) render(0);
+  rig.style.transform = !x && !y ? '' : 'translate(' + x + 'px,' + y + 'px)';
 }
 handle.onpointerdown = e => {
   if (!e.isPrimary || e.button !== 0) return;
@@ -62,7 +122,7 @@ function unfold() {
 function replay() {
   if (!rig.classList.contains('pinned')) move(0,0);
   unfold();
-  hint.textContent = 'Демо без микрофона. Потяните островок за любую кнопку.';
+  hint.textContent = 'Демо без микрофона · Островок можно двигать';
   play();
 }
 handle.addEventListener('click', e => {
@@ -80,12 +140,12 @@ $('#appearance').onclick = e => {
 $('#translate').onclick = () => {
   unfold();
   hint.textContent = 'Пример перевода. В программе сначала выберите модель перевода.';
-  play('Move the Zoom meeting to Friday.');
+  play('en');
 };
 $('#edit').onclick = () => {
   unfold();
-  hint.textContent = 'Пример вежливой просьбы. Стиль правки можно задать в сценарии.';
-  play('Перенесите, пожалуйста, встречу на пятницу.');
+  hint.textContent = 'Пример правки. Стиль можно задать в сценарии приложения.';
+  play('edit');
 };
 $('#repeat').onclick = replay;
 fold.onclick = () => {
@@ -108,14 +168,19 @@ pin.onclick = () => {
 };
 steps.forEach((btn, i) => btn.onclick = () => {
   show(steps, i);
-  $('#shot').src = 'media/' + ['quick-mic','examples','quick-success'][i] + '.png';
+  $('#open-step').href = $('#shot').src = 'media/' + ['quick-mic','examples','quick-success'][i] + '.png';
   $('#shot').alt = btn.textContent;
-  $('#start figcaption').textContent = btn.textContent;
+  $('#start figcaption').textContent = [
+    'Откройте Molvi Flow через «Пуск». Установите GigaAM v4 (≈ 243 МБ).',
+    'Проверьте замену терминов без записи с микрофона.',
+    'Прочитайте фразу из мастера и сравните с результатом.'
+  ][i];
 });
 const canvas = $('canvas'), ctx = canvas.getContext('2d');
-const draft = $('.draft');
+const waveInk = getComputedStyle(scene).getPropertyValue('--accent').trim();
 let width, height, previous = -100, raf, visible = false;
 function resize() {
+  if (!canvas.clientWidth) return;
   const scale = Math.min(window.devicePixelRatio || 1, 2);
   move(x,y);
   width = canvas.clientWidth;
@@ -127,37 +192,31 @@ function resize() {
 }
 function render(t) {
   ctx.clearRect(0, 0, width, height);
-  const y = height * .54;
-  const glow = ctx.createRadialGradient(width/2, y, 0, width/2, y, width*.49);
-  glow.addColorStop(0, '#2eb7a636');
-  glow.addColorStop(.68, '#20678118');
-  glow.addColorStop(1, '#11243500');
-  ctx.save();
-  ctx.translate(0,y);
-  ctx.scale(1, height / width);
-  ctx.translate(0,-y);
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, y-width, width, 2*width);
-  ctx.restore();
-  draft.style.setProperty('--pulse',.72+.26*Math.cos(t*3));
-  const spacing = width < 600 ? 5 : 7;
-  ctx.lineWidth = width < 600 ? 2 : 2.8;
+  // Two unequal traces flank the island. Freeze the trace when the text lands.
+  const gap = handle.offsetWidth / 2 + 12;
+  const center = width/2 + x;
+  const row = height/2 + 34 + y;
+  ctx.lineWidth = 2;
   ctx.lineCap = 'round';
-  for(let n=0; n*spacing < width/2; n++) {
-    const x = n*spacing, p = 2*x/width;
-    const a = Math.sin(p*15-t*.9) * Math.sin(p*10+t*.54);
-    const b = (.46+.54*Math.pow(Math.sin(n*2.39+t*1.6),2));
-    const env = Math.pow(1-p,.74);
-    const fade = Math.max(0, Math.min(1, (x - Math.min(width * .29, 110)) / 65));
-    const size = 1+height*.45*env*(.2+.8*Math.abs(a))*b*fade;
-    ctx.strokeStyle = 'rgba('+Math.round(99-42*p)+', '+Math.round(244-58*p)+', 222,' + (.02+env*.89*fade) + ')';
-    for (const sign of [-1,1]) {
+  ctx.strokeStyle = waveInk;
+  for (const side of [-1, 1]) {
+    const span = (side < 0 ? center : width-center) - gap;
+    if (span < 12) continue;
+    const spacing = span < 88 ? 4 : 5;
+    for (let d=0; d<span; d+=spacing) {
+      const u = d / span;
+      const pos = center + side*(d+gap);
+      const envelope = Math.sin(Math.PI * u) * (1 - .5*u);
+      const level = Math.sin(d*.27 + t*4 + side) * .28 + Math.cos(d*.12 - t*3) * .22;
+      const h = 1 + envelope * Math.min(height*.32,span*.48,height-row-4) * (.55 + level);
+      ctx.globalAlpha = .32 + .65*envelope;
       ctx.beginPath();
-      ctx.moveTo(width/2+x*sign, y-size);
-      ctx.lineTo(width/2+x*sign, y+size);
+      ctx.moveTo(pos, row-h);
+      ctx.lineTo(pos, row+h);
       ctx.stroke();
     }
   }
+  ctx.globalAlpha = 1;
 }
 function tick(time) {
   if (time - previous >= 40) { previous = time; render(time/1000); }
@@ -166,7 +225,7 @@ function tick(time) {
 function toggle() {
   cancelAnimationFrame(raf);
   if (!visible || document.hidden) return;
-  if (reduced.matches) render(0);
+  if (reduced.matches || !scene.classList.contains('speaking')) render(0);
   else raf = requestAnimationFrame(tick);
 }
 new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; toggle(); }).observe(canvas);
@@ -181,5 +240,6 @@ tourButtons.forEach((button, index) => button.addEventListener('click', () => {
   show(tourButtons, index);
   const image = $('#tour-shot');
   image.src = $('#zoom').href = 'media/' + button.dataset.image + '.png';
-  image.alt = button.firstChild.textContent;
+  image.alt = button.textContent;
+  $('#tour-note').textContent = button.dataset.caption;
 }));

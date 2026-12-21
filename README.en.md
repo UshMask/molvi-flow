@@ -2,17 +2,21 @@
 
 [Русский](README.md) · [Website](https://ushmask.github.io/molvi-flow/) · [Release notes](https://github.com/UshMask/molvi-flow/releases) · [Roadmap](ROADMAP.md)
 
-**Accurate Russian dictation with Sber’s GigaAM v4.** Hold **Right Alt** to see a live draft and release to insert your text. Move or pin the floating controls and collapse the draft whenever you like. Russian and English recognition runs offline after model setup. The Windows interface is in Russian.
+**Free, open-source voice typing for Windows.** Place the cursor in a message, email or note and hold **Right Alt**. Watch the live draft above the floating microphone. Release the key to insert the text.
 
-[Sber’s full-context Russian benchmark](https://huggingface.co/ai-sage/GigaAM-v4#russian-wer-) reports **6.33% mean word error rate for GigaAM v4 CTC** and **16.01% for Whisper large-v3** with automatic language detection. Molvi Flow runs a compact INT8 version. [Our local checks](docs/ASR-BENCHMARK.md) cover that version separately.
-
-![Live text above the Molvi Flow microphone](docs/media/draft.png)
+Sber’s **GigaAM v4** recognises Russian and English on your PC. Once the model is installed, local dictation works offline without an API key or subscription. The Windows interface is in Russian.
 
 **[Download the Windows MSI](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/MolviFlow-0.1.5-windows-x64-setup.msi)** · [Portable ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/MolviFlow-0.1.5-windows-x64.zip) · [MSI SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/MolviFlow-0.1.5-windows-x64-setup.msi.sha256) · [ZIP SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/SHA256SUMS.txt)
 
+[Try the demo without microphone access](https://ushmask.github.io/molvi-flow/#demo) · [Windows dictation guide (in Russian)](https://ushmask.github.io/molvi-flow/compare.html) · [Recognition and dictionary checks](docs/ASR-BENCHMARK.md) · [Contributing](CONTRIBUTING.md)
+
+![Live text above the Molvi Flow microphone](docs/media/draft.png)
+
+Move the floating controls to a screen edge, hide the draft while speaking, or save a spelling correction for one app. Recognition, editing and translation are configured separately. Cloud editing or translation can send text to a provider even when recognition runs locally.
+
 **[Android 8+ beta 0.1.4](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/MolviFlow-0.1.4-android.apk)** · [SHA-256 checksums](https://github.com/UshMask/molvi-flow/releases/download/v0.1.4/SHA256SUMS.txt)
 
-The experimental phone app supports offline Russian notes with GigaAM v3 and microphone streaming to a paired Windows PC. It installs alongside development builds and has its own data. This build has not been tested on a physical phone.
+The experimental phone app supports offline Russian notes with GigaAM v3 and microphone streaming to a paired Windows PC. It installs alongside development builds and has its own data.
 
 ## What’s new in 0.1.5
 

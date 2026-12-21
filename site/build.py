@@ -14,16 +14,14 @@ BASE = 'https://github.com/UshMask/molvi-flow/releases/download'
 
 def build(dest, archive, preview):
     manifest = ROOT / 'distribution' / 'latest.json'
-    if preview:
-        import tomllib
-        version = tomllib.loads((ROOT / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']['package']['version']
-    else:
+    # A development checkout can be several versions ahead of the download channel.
+    meta = json.loads(manifest.read_bytes())
+    version = meta['version']
+    if not re.fullmatch(r'(?:0|[1-9][0-9]{0,9})(?:[.](?:0|[1-9][0-9]{0,9})){2}', version):
+        raise ValueError('Invalid version')
+    if not preview:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-        meta = json.loads(manifest.read_bytes())
-        version = meta['version']
-        if not re.fullmatch(r'(?:0|[1-9][0-9]{0,9})(?:\.(?:0|[1-9][0-9]{0,9})){2}', version):
-            raise ValueError('Invalid version')
         size, digest = meta['size'], meta['sha256']
         if not 2 <= size <= 128 * 1024**2:
             raise ValueError('Invalid EXE size')
@@ -50,7 +48,7 @@ def build(dest, archive, preview):
             continue
         shutil.copyfile(ROOT / f'docs/media/{name}.png', assets / f'{name}.png')
     shutil.copyfile(ROOT / 'crates/molvi-desktop/ui/icons/molvi-flow.png', dest / 'icon.png')
-    for name in ['demo.js','style.css']:
+    for name in ['demo.js', 'style.css', 'compare.html', 'compare.css']:
         shutil.copyfile(SITE / name, dest / name)
     links = f'{BASE}/v{version}/MolviFlow-{version}-windows-x64'
     android = (SITE / 'android-version.txt').read_text(encoding='ascii').strip()

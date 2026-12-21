@@ -63,6 +63,29 @@ class ChannelTest(unittest.TestCase):
             self.assertIn(f'/v2.0.1/MolviFlow-2.0.1-windows-x64{ext}', html)
         self.assertFalse(any(f.suffix in {'.dpapi', '.dll'} for f in self.dest.rglob('*')))
 
+    def test_preview_links_to_the_release_and_contains_no_updater(self):
+        (build.ROOT / 'Cargo.toml').write_text('[workspace.package]\nversion = "9.9.9"')
+        build.build(self.dest, None, True)
+        html = (self.dest / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('/v2.0.1/MolviFlow-2.0.1-windows-x64-setup.msi', html)
+        self.assertNotIn('9.9.9', html)
+        self.assertFalse((self.dest / 'updates').exists())
+        self.assertEqual(html.count('data-scene='), 3)
+        self.assertNotIn('getUserMedia', (self.dest / 'demo.js').read_text(encoding='utf-8'))
+
+    def test_dictation_guide_is_separate_and_linked_both_ways(self):
+        for preview in (True, False):
+            with self.subTest(preview=preview):
+                dest = self.dest / ('preview' if preview else 'release')
+                build.build(dest, None if preview else self.archive, preview)
+                home = (dest / 'index.html').read_text(encoding='utf-8')
+                self.assertIn('href="compare.html"', home)
+                self.assertNotIn('id="compare"', home)
+                guide = (dest / 'compare.html').read_text(encoding='utf-8')
+                self.assertIn('href="index.html"', guide)
+                self.assertIn('href="compare.css"', guide)
+                self.assertTrue((dest / 'compare.css').is_file())
+
     def test_modified_binary_cannot_replace_the_live_app(self):
         self.pack(b'MZsamplE')
         with self.assertRaises(ValueError):

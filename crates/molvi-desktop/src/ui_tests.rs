@@ -4,7 +4,7 @@ use super::*;
 use slint::platform::{
     software_renderer::MinimalSoftwareWindow, Platform, PlatformError, WindowAdapter,
 };
-use slint::{ModelRc, PhysicalSize, VecModel};
+use slint::{Model, ModelRc, PhysicalSize, VecModel};
 
 struct Headless;
 impl Platform for Headless {
@@ -58,8 +58,26 @@ where
             right > left && bottom > top,
             "{name}: missing central button"
         );
-        assert!((left + right + 1).abs_diff(w) <= 2, "{name}: centre x");
-        assert!((top + bottom + 1).abs_diff(h) <= 2, "{name}: centre y");
+        let idle = name.contains("-idle") || name.contains("-upright");
+        let delta = if idle && !name.starts_with("compact-") {
+            (32. * (w.max(h) as f32
+                / if name.starts_with("visor-") {
+                    232.
+                } else {
+                    208.
+                }))
+            .round() as u32
+        } else {
+            0
+        };
+        assert!(
+            (left + right + 1).abs_diff(w + if w > h { delta } else { 0 }) <= 2,
+            "{name}: centre x"
+        );
+        assert!(
+            (top + bottom + 1).abs_diff(h + if h > w { delta } else { 0 }) <= 2,
+            "{name}: centre y"
+        );
     }
     if name.starts_with("voice-") || name.starts_with("capsule-") || name == "hud" {
         let alpha = |x: u32, y: u32| snap.as_bytes()[((y * w + x) * 4 + 3) as usize];
@@ -154,6 +172,23 @@ fn check_island_clicks() {
         }};
     }
     watch!(on_open_settings, "settings");
+    watch!(on_open_history, "full");
+    let requested = response.clone();
+    ui.on_request_history(move |show, clicked| {
+        if show {
+            requested.set(if clicked { "history" } else { "hover" });
+        }
+    });
+    ui.invoke_activate_history();
+    assert_eq!(response.replace(""), "history");
+    ui.set_open_on_hover(true);
+    ui.invoke_activate_history();
+    assert_eq!(response.replace(""), "full");
+    ui.set_open_on_hover(false);
+    ui.set_history_enabled(false);
+    ui.invoke_activate_history();
+    assert_eq!(response.replace(""), "full");
+    ui.set_history_enabled(true);
     watch!(on_toggle_pin, "pin");
     watch!(on_toggle_recording, "mic");
     watch!(on_toggle_translation, "translate");
@@ -193,7 +228,36 @@ fn check_island_clicks() {
         ui.set_is_vertical(vertical);
         for scale in [0.75_f32, 1., 1.5, 2.] {
             ui.set_ui_scale(scale);
-            let (w, h) = if vertical { (38., 176.) } else { (176., 38.) };
+            ui.set_compact_island(true);
+            let axes = |a, b| if vertical { (b, a) } else { (a, b) };
+            let (w, h) = axes(176., 38.);
+            ui.window().set_size(PhysicalSize::new(
+                (w * scale).round() as u32,
+                (h * scale).round() as u32,
+            ));
+            ui.show().unwrap();
+            let tap = |along: f32| {
+                ui.window().take_snapshot().unwrap();
+                let (x, y) = axes(along, 19.);
+                click(x * scale, y * scale, PointerEventButton::Left)
+            };
+            for (along, expected) in [
+                (22., "settings"),
+                (55., "history"),
+                (88., "mic"),
+                (121., "pin"),
+            ] {
+                assert_eq!(tap(along), expected);
+            }
+            assert_eq!(tap(154.), "");
+            assert!(ui.get_tools_open());
+            assert_eq!(tap(22.), "translate");
+            assert_eq!(tap(55.), "edit");
+            assert_eq!(tap(154.), "");
+            assert!(!ui.get_tools_open());
+            ui.hide().unwrap();
+            ui.set_compact_island(false);
+            let (w, h) = if vertical { (38., 208.) } else { (208., 38.) };
             ui.window().set_size(PhysicalSize::new(
                 (w * scale).round() as u32,
                 (h * scale).round() as u32,
@@ -202,10 +266,11 @@ fn check_island_clicks() {
             ui.window().take_snapshot().unwrap();
             for (along, expected) in [
                 (22., "settings"),
-                (55., "pin"),
-                (88., "mic"),
-                (121., "translate"),
-                (154., "edit"),
+                (54., "history"),
+                (87., "pin"),
+                (120., "mic"),
+                (153., "translate"),
+                (186., "edit"),
             ] {
                 let (x, y) = if vertical { (19., along) } else { (along, 19.) };
                 for pinned in [false, true] {
@@ -228,6 +293,77 @@ fn check_island_clicks() {
         }
     }
     ui.set_ui_scale(1.);
+    let slot = Rc::new(Cell::new(-1));
+    let selected = slot.clone();
+    ui.on_toggle_style(move |index| selected.set(index));
+    let options = ui.get_style_options();
+    assert_eq!(options.row_count(), 20);
+    assert!(options.iter().all(|i| i.glyph.size().width > 0));
+    let buttons: Vec<_> = ["briefcase", "mail", "list", "code", "heart"]
+        .iter()
+        .map(|key| StyleButton {
+            name: (*key).into(),
+            badge: "А".into(),
+            icon: styles::icon(&options, key),
+        })
+        .collect();
+    ui.set_compact_island(true);
+    ui.set_style_buttons(ModelRc::from(buttons.as_slice()));
+    ui.set_is_ai_polish_active(true);
+    ui.set_style_slot(2);
+    for vertical in [false, true] {
+        ui.set_is_vertical(vertical);
+        if vertical {
+            snapshot(&ui, "styles-vertical", 38, 336);
+        } else {
+            snapshot(&ui, "styles-horizontal", 336, 38);
+        }
+        ui.show().unwrap();
+        for i in 0..5 {
+            let along = 186. + 32. * i as f32;
+            let (x, y) = if vertical { (19., along) } else { (along, 19.) };
+            click(x, y, PointerEventButton::Left);
+            assert_eq!(slot.replace(-1), i);
+        }
+        ui.hide().unwrap();
+    }
+    // At maximum width the settings and last style buttons still need
+    // a solid backdrop, including the corners of their hover highlight.
+    ui.set_style_slot(4);
+    ui.set_dock_expanded(true);
+    for edge in 1..=4 {
+        ui.set_dock_edge(edge);
+        for scale in [0.75_f32, 1., 1.25, 1.5, 2.] {
+            ui.set_ui_scale(scale);
+            let px = |n: f32| (n * scale).round() as u32;
+            let (span, depth) = (px(360.), px(42.));
+            let axes = |a, b| if edge <= 2 { (b, a) } else { (a, b) };
+            let (w, h) = axes(span, depth);
+            snapshot(&ui, &format!("styles-dock-{edge}"), w, h);
+            ui.show().unwrap();
+            let snap = ui.window().take_snapshot().unwrap();
+            for along in [px(22.), span - 1 - px(22.)] {
+                for across in px(10.)..depth - px(10.) {
+                    let (x, y) = axes(along, across);
+                    let alpha = snap.as_bytes()[((y * w + x) * 4 + 3) as usize];
+                    assert!(alpha > 240, "edge={edge} scale={scale} gap at {x},{y}");
+                }
+            }
+            let (x, y) = axes(px(34.), px(21.));
+            assert_eq!(
+                click(x as f32, y as f32, PointerEventButton::Left),
+                "settings"
+            );
+            let (x, y) = axes(span - px(34.), px(21.));
+            click(x as f32, y as f32, PointerEventButton::Left);
+            assert_eq!(slot.replace(-1), 4);
+            ui.hide().unwrap();
+        }
+    }
+    ui.set_ui_scale(1.);
+    ui.set_compact_island(false);
+    ui.set_style_buttons(Default::default());
+    ui.set_is_ai_polish_active(false);
     watch!(on_expand_dock, "expand");
     for edge in 1..=4 {
         ui.set_dock_edge(edge);
@@ -242,21 +378,26 @@ fn check_island_clicks() {
             ui.set_dock_expanded(expanded);
             ui.set_is_pinned(expanded);
             let (w, h) = if expanded {
-                point(200, 42)
+                point(232, 42)
             } else {
                 point(64, 14)
             };
             ui.window().set_size(PhysicalSize::new(w, h));
             ui.show().unwrap();
             ui.window().take_snapshot().unwrap();
-            let (x, y) = (w as f32 / 2., h as f32 / 2.);
+            let (x, y) = if expanded {
+                let (x, y) = point(132, 21);
+                (x as f32, y as f32)
+            } else {
+                (w as f32 / 2., h as f32 / 2.)
+            };
             assert_eq!(gesture(x, y, 9., 7.), "drag");
             assert_eq!(
                 click(x, y, PointerEventButton::Left),
                 if expanded { "mic" } else { "expand" }
             );
             if expanded {
-                let (x, y) = point(67, 21);
+                let (x, y) = point(99, 21);
                 assert_eq!(click(x as f32, y as f32, PointerEventButton::Left), "pin");
             }
             ui.hide().unwrap();
@@ -279,8 +420,44 @@ fn check_island_clicks() {
 #[test]
 fn headless_workflows() {
     slint::platform::set_platform(Box::new(Headless)).unwrap();
+    quick_history::check_panel();
     check_island_clicks();
     processing_setup::check_prompts();
+    let editor = SettingsWindow::new().unwrap();
+    styles::connect(&editor);
+    editor.invoke_navigate(3);
+    editor.invoke_add_style();
+    editor.set_style_name("Деловой".into());
+    editor.set_style_badge("Д".into());
+    editor.set_style_icon(styles::icon(&editor.get_style_options(), "briefcase"));
+    editor.set_style_prompt("Сохрани смысл и используй деловой тон.".into());
+    editor.invoke_add_style();
+    editor.set_style_name("Кратко".into());
+    editor.set_style_badge("К".into());
+    editor.set_style_prompt("Убери повторы.".into());
+    editor.set_style_icon(styles::icon(&editor.get_style_options(), "briefcase"));
+    assert!(styles::read(&editor).is_err());
+    editor.set_style_icon(styles::icon(&editor.get_style_options(), "arrows-minimize"));
+    assert_eq!(styles::read(&editor).unwrap()[1].icon, "arrows-minimize");
+    snapshot(&editor, "styles-editor", 936, 840);
+    editor.set_style_gguf("broken.txt".into());
+    assert!(styles::read(&editor).is_err());
+    editor.set_style_gguf("C:/models/edit.gguf".into());
+    editor.invoke_raise_style();
+    let mut config = Settings {
+        dictation_styles: styles::read(&editor).unwrap(),
+        translate_enabled: true,
+        ..Default::default()
+    };
+    styles::apply(&mut config, 0);
+    assert_eq!(config.ai_prompt, "Убери повторы.");
+    assert!(config.local_llm_enabled && config.translate_enabled);
+    assert_eq!(config.local_llm_path, "C:/models/edit.gguf");
+    editor.invoke_remove_style();
+    assert_eq!(editor.get_style_name(), "Деловой");
+    assert_eq!(editor.get_style_icon().key, "briefcase");
+    editor.invoke_remove_style();
+    assert!(styles::read(&editor).unwrap().is_empty());
     check_wizard_workflow();
     let speech = SpeechWindow::new().unwrap();
     speech.set_text("Черновик".into());
@@ -308,11 +485,25 @@ fn headless_workflows() {
     for light in [false, true] {
         let theme = if light { "light" } else { "dark" };
         capsule.set_ui_light(light);
+        capsule.set_compact_island(true);
+        capsule.set_is_vertical(false);
+        snapshot(&capsule, &format!("compact-{theme}-idle"), 176, 38);
+        capsule.set_tools_open(true);
+        snapshot(&capsule, &format!("compact-{theme}-tools-idle"), 176, 38);
+        capsule.set_tools_open(false);
+        for edge in 1..=4 {
+            capsule.set_dock_edge(edge);
+            capsule.set_dock_expanded(true);
+            let (w, h) = if edge <= 2 { (42, 200) } else { (200, 42) };
+            snapshot(&capsule, &format!("compact-{theme}-idle-{edge}"), w, h);
+        }
+        capsule.set_dock_edge(0);
+        capsule.set_compact_island(false);
         for (scale, w, h) in [
-            (0.75, 132, 29),
-            (1.0, 176, 38),
-            (1.5, 264, 57),
-            (2.0, 352, 76),
+            (0.75, 156, 29),
+            (1.0, 208, 38),
+            (1.5, 312, 57),
+            (2.0, 416, 76),
         ] {
             capsule.set_ui_scale(scale);
             capsule.set_is_vertical(false);
@@ -339,7 +530,7 @@ fn headless_workflows() {
             capsule.set_dock_expanded(false);
             snapshot(&capsule, &format!("visor-{theme}-tab-{edge}"), w, h);
             capsule.set_dock_expanded(true);
-            let (w, h) = if edge <= 2 { (42, 200) } else { (200, 42) };
+            let (w, h) = if edge <= 2 { (42, 232) } else { (232, 42) };
             snapshot(&capsule, &format!("visor-{theme}-idle-{edge}"), w, h);
         }
         capsule.set_dock_edge(0);
@@ -353,6 +544,32 @@ fn headless_workflows() {
     island_window.set_audio_level(0.85);
     island::sync_preview_level(&island_window, &bubble);
     assert_eq!(bubble.get_level(), 0.85);
+    // With identical long prefixes, changing only the ending must change
+    // pixels in the final row, even when the overlay is already full.
+    for scale in [0.85_f32, 1.0, 1.5] {
+        bubble.set_ui_scale(scale);
+        let width = (400.0 * scale) as u32;
+        bubble
+            .window()
+            .set_size(PhysicalSize::new(width, (140.0 * scale) as u32));
+        bubble.show().unwrap();
+        let capture = |ending: &str| {
+            bubble.invoke_show_revision(
+                "Длинная фраза для проверки диктовки. ".repeat(24).into(),
+                ending.into(),
+            );
+            let lines = bubble.get_lines();
+            assert_eq!(lines.row_count(), 4);
+            assert!(lines.row_data(3).unwrap().suffix.ends_with(ending));
+            slint::platform::update_timers_and_animations();
+            bubble.window().take_snapshot().unwrap().as_bytes().to_vec()
+        };
+        let a = capture("ШШШ");
+        let b = capture("iii");
+        assert!(a != b, "last word invisible at scale {scale}");
+        bubble.hide().unwrap();
+    }
+    bubble.set_ui_scale(1.0);
     bubble.invoke_show_revision("Обсудим ".into(), "планы на завтра".into());
     snapshot(&bubble, "voice-text", 400, 50);
     snapshot(&island_window, "voice-island", 236, 38);
@@ -438,7 +655,7 @@ fn headless_workflows() {
         "В четверг обсудим первую версию приложения и отправим коллегам заметки после встречи.";
     ui.set_home_shortcut("Удерживайте".into());
     ui.set_home_key("Правый Alt".into());
-    ui.set_home_location("На компьютере".into());
+    ui.set_home_location("Диктовка на ПК".into());
     ui.set_home_scenario("Личная диктовка".into());
     ui.set_home_route("GigaAM v4 CTC · локально → вставка".into());
     ui.set_last_text(text.into());
@@ -508,6 +725,14 @@ fn headless_workflows() {
     ui.set_local_asr_model(1);
     ui.set_ai_polish_enabled(false);
     snapshot(&ui, "preferences-local", 820, 620);
+    ui.set_ai_polish_enabled(true);
+    ui.set_translate_enabled(true);
+    ui.set_local_model_ready(true);
+    ui.set_local_asr_model(3);
+    ui.set_selected_hotkey("Ctrl + Shift + Space".into());
+    ui.set_pipeline_order(1);
+    snapshot(&ui, "simple-both", 820, 620);
+    ui.set_local_model_ready(false);
     apply_settings_to_ui(&ui, &Settings::default());
     ui.set_active_tab(12);
     ui.set_phone_address("192.168.1.10".into());
@@ -528,6 +753,7 @@ fn headless_workflows() {
     ui.set_phone_received("".into());
     check_dictionary_and_scenarios(&ui);
     check_linked_corrections();
+    check_daily_editing();
     ui.set_active_tab(1);
     ui.set_local_asr_model(1);
     ui.set_use_local_engine(true);
@@ -544,6 +770,33 @@ fn headless_workflows() {
     ui.set_rnnoise_enabled(false);
     ui.set_ctc_beam(false);
     ui.set_active_tab(2);
+    ui.set_edit_backend(1);
+    ui.set_edit_server_url("http://127.0.0.1:8086/v1".into());
+    ui.set_edit_server_model("local-editor".into());
+    ui.set_edit_server_key("editor-only".into());
+    ui.set_translation_server_key("previous-endpoint".into());
+    ui.set_translate_enabled(false);
+    ui.set_translate_options(false);
+    snapshot(&ui, "translation-reuse", 820, 620);
+    ui.invoke_use_editor_for_translation();
+    assert!(ui.get_translate_options() && !ui.get_translate_enabled());
+    assert!(text_models::translation_key(&ui).is_empty());
+    let mut local = Settings::default();
+    text_models::read_translation(&ui, &mut local).unwrap();
+    assert_eq!(local.translation_backend, TranslationBackend::Local);
+    assert_eq!(local.translate_model, "local-editor");
+    assert_eq!(local.translation_url, "http://127.0.0.1:8086/v1");
+    ui.set_edit_server_model("another-model".into());
+    assert_eq!(ui.get_translation_server_model(), "local-editor");
+    ui.set_edit_backend(2);
+    ui.set_local_llm_path(r"C:\Models\local.gguf".into());
+    ui.invoke_use_editor_for_translation();
+    assert_eq!(ui.get_translation_backend(), 2);
+    assert_eq!(ui.get_translation_gguf_path(), ui.get_local_llm_path());
+    ui.set_edit_backend(0);
+    ui.set_translation_backend(0);
+    ui.invoke_use_editor_for_translation();
+    assert_eq!(ui.get_translation_backend(), 0);
     ui.set_translate_options(true);
     snapshot(&ui, "translation-cloud", 936, 672);
     ui.set_translation_backend(1);
@@ -608,6 +861,7 @@ fn headless_workflows() {
         duration: "12 с".into(),
         output_outcome: "Ввод отправлен".into(),
         target_app: "Редактор".into(),
+        app_label: "Редактор".into(),
         ..Default::default()
     };
     let mut list = vec![row.clone()];
@@ -621,6 +875,7 @@ fn headless_workflows() {
             id: (list.len() + 1).to_string().into(),
             timestamp: format!("12 декабря · {time}").into(),
             target_app: app.into(),
+            app_label: app.into(),
             raw_text: message.into(),
             final_text: message.into(),
             favorite: time == "09:58",
@@ -635,7 +890,8 @@ fn headless_workflows() {
     history.set_history_enabled(true);
     history.set_learn_from("молви флоу".into());
     history.set_learn_to("MolviFlow".into());
-    history.set_learn_app("Редактор".into());
+    history.set_learn_app("notepad.exe".into());
+    history.set_scope_name("Блокнот".into());
     snapshot(&history, "history", 940, 592);
     let captions = CaptionsWindow::new().unwrap();
     captions.set_transcript(text.into());
@@ -714,6 +970,11 @@ fn check_home_navigation(ui: &SettingsWindow) {
         w.dispatch_event(WindowEvent::PointerPressed { position, button });
         w.dispatch_event(WindowEvent::PointerReleased { position, button });
     };
+    click(640., 347.);
+    assert_eq!(ui.get_active_tab(), 0);
+    assert!(!clicked.get());
+    click(812., 42.);
+    assert_eq!(ui.get_active_tab(), 9);
     click(580., 220.);
     assert!(clicked.replace(false));
     ui.set_home_working(true);
@@ -747,16 +1008,41 @@ fn check_home_navigation(ui: &SettingsWindow) {
     ui.on_allow_leave(|| true);
     click(90., 630.);
     assert_eq!(ui.get_active_tab(), 11);
-    click(400., 384.);
-    assert_eq!(ui.get_active_tab(), 15);
-    click(400., 267.);
-    assert_eq!(ui.get_active_tab(), 7);
-    click(812., 42.);
-    assert_eq!(ui.get_active_tab(), 15);
-    click(812., 42.);
+    let saved = (
+        ui.get_selected_hotkey(),
+        ui.get_translate_enabled(),
+        ui.get_ai_polish_enabled(),
+        ui.get_theme_index(),
+    );
+    for (i, tab) in [0, 1, 2, 3, 14, 5, 6, 15].iter().enumerate() {
+        let x = if i % 2 == 0 { 395. } else { 715. };
+        let y = 132. + (i / 2) as f32 * 112.;
+        click(x, y);
+        assert_eq!(ui.get_active_tab(), *tab, "settings tile {i}");
+        if *tab == 15 {
+            for (row_y, subpage) in [(140., 8), (210., 7)] {
+                click(400., row_y);
+                assert_eq!(ui.get_active_tab(), subpage);
+                click(812., 42.);
+                assert_eq!(ui.get_active_tab(), 15);
+            }
+        }
+        click(812., 42.);
+        assert_eq!(ui.get_active_tab(), 11);
+    }
+    assert_eq!(
+        saved,
+        (
+            ui.get_selected_hotkey(),
+            ui.get_translate_enabled(),
+            ui.get_ai_polish_enabled(),
+            ui.get_theme_index()
+        )
+    );
+    ui.on_allow_leave(|| false);
+    click(395., 244.);
     assert_eq!(ui.get_active_tab(), 11);
-    click(400., 112.);
-    assert_eq!(ui.get_active_tab(), 0);
+    ui.on_allow_leave(|| true);
     click(90., 118.);
     assert_eq!(ui.get_active_tab(), 9);
     ui.hide().unwrap();
@@ -867,6 +1153,55 @@ fn check_dictionary_and_scenarios(ui: &SettingsWindow) {
     store.delete_all().unwrap();
     dict.invoke_add_terms();
     assert_eq!(store.dictionary_entries().unwrap().len(), 3);
+    // The sample above added Fanbaza globally. Check it before testing a
+    // profile with ONLY an app-specific spelling.
+    dict.set_page(3);
+    dict.invoke_prepare_test();
+    dict.set_test_scope(0);
+    dict.set_test_input("проект фан база".into());
+    dict.invoke_test_phrase();
+    assert_eq!(dict.get_personalized(), "проект Fanbaza");
+    {
+        let store = Arc::new(HistoryStore::open_in_memory().unwrap());
+        let owner = SettingsWindow::new().unwrap();
+        let dict = DictionaryWindow::new().unwrap();
+        dictionary::connect(&dict, &owner, store.clone());
+        let rows = store.history_count().unwrap();
+        let local_rule = history::remember(
+            &store,
+            "фан база".into(),
+            "Fanbaza".into(),
+            "Code.exe".into(),
+        )
+        .unwrap();
+        dict.set_page(3);
+        dict.invoke_prepare_test();
+        let idx = dict
+            .get_test_keys()
+            .iter()
+            .position(|k| k == "Code.exe")
+            .unwrap();
+        dict.set_test_scope(idx as i32);
+        dict.set_test_input("Перенеси проект фан база в архив до 15:00.".into());
+        dict.invoke_test_phrase();
+        assert_eq!(
+            dict.get_personalized(),
+            "Перенеси проект Fanbaza в архив до 15:00."
+        );
+        assert!(dict.get_baseline().contains("фан база"));
+        snapshot(&dict, "dictionary-check", 900, 610);
+        dict.set_test_scope(0);
+        dict.invoke_test_phrase();
+        assert_eq!(dict.get_baseline(), dict.get_personalized());
+        dict.set_test_scope(idx as i32);
+        store.undo_dictionary_addition(&local_rule).unwrap();
+        dict.invoke_test_phrase();
+        assert_eq!(dict.get_baseline(), dict.get_personalized());
+        dict.set_test_input(" ".into());
+        dict.invoke_test_phrase();
+        assert!(dict.get_personalized().is_empty());
+        assert_eq!(store.history_count().unwrap(), rows);
+    }
     let trials = HistoryWindow::new().unwrap();
     history::connect(
         &trials,
@@ -915,7 +1250,7 @@ fn check_linked_corrections() {
     history::connect(&history, store.clone(), state.clone());
     recovery::connect_editor(&ui, &history, state.clone(), store.clone());
     ui.set_active_tab(9);
-    ui.set_home_location("На компьютере".into());
+    ui.set_home_location("Диктовка на ПК".into());
     ui.set_home_key("Правый Alt".into());
     ui.set_home_shortcut("Удерживайте".into());
     let original = "Открой программу Малвифлоу и начни диктовку.";
@@ -930,6 +1265,7 @@ fn check_linked_corrections() {
     let begin = |id| {
         recovery::remember_linked(
             id,
+            original,
             original,
             "Готово",
             recovery::Delivery::Complete,
@@ -965,9 +1301,32 @@ fn check_linked_corrections() {
         .dictionary_vocabulary("other.exe", "ru")
         .unwrap()
         .is_empty());
+    assert!(!ui.get_learned_rule().is_empty());
+    snapshot(&ui, "undo-home", 936, 672);
+    ui.invoke_undo_rule();
+    assert!(ui.get_learned_rule().is_empty());
+    assert!(store.dictionary_entries().unwrap().is_empty());
+    assert_eq!(
+        store.history_entry(current).unwrap().unwrap().final_text,
+        edited
+    );
     history.invoke_select_record(history::record(saved));
     history.set_draft(original.into());
     history.invoke_save_edit();
+    assert!(!history.get_learn_from().is_empty());
+    history.invoke_learn("".into());
+    assert!(!history.get_learned_rule().is_empty());
+    assert!(store
+        .dictionary_vocabulary("other.exe", "ru")
+        .unwrap()
+        .contains("Малвифлоу"));
+    snapshot(&history, "undo-history", 940, 592);
+    history.invoke_undo_rule();
+    assert!(store.dictionary_entries().unwrap().is_empty());
+    assert_eq!(
+        store.history_entry(current).unwrap().unwrap().final_text,
+        original
+    );
     ui.invoke_edit_result();
     assert!(!ui.get_editing_result()); // stale on-screen text cannot be edited
     ui.set_last_text(original.into());
@@ -1001,6 +1360,141 @@ fn check_linked_corrections() {
     ui.invoke_save_result();
     assert_eq!(store.history_count().unwrap(), 1);
     assert!(ui.get_learn_from().is_empty());
+    recovery::remember_linked(
+        None,
+        edited,
+        original,
+        "Ошибка вывода",
+        recovery::Delivery::Failed,
+        "editor.exe",
+        true,
+    );
+    ui.set_last_text(edited.into());
+    ui.set_last_has_raw(true);
+    ui.invoke_last_switch_version();
+    assert!(ui.get_last_showing_raw());
+    assert_eq!(ui.get_last_text(), original);
+    snapshot(&ui, "recover-raw-disabled-history", 820, 620);
+    ui.invoke_last_switch_version();
+    assert!(!ui.get_last_showing_raw());
+    assert_eq!(ui.get_last_text(), edited);
+    snapshot(&ui, "recover-final-disabled-history", 820, 620);
+    assert_eq!(store.history_count().unwrap(), 1);
+    recovery::clear();
+}
+
+fn check_daily_editing() {
+    use slint::platform::{Key, WindowEvent};
+    let tap = |window: &slint::Window, text: slint::SharedString| {
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+        slint::platform::update_timers_and_animations();
+        window.take_snapshot().unwrap();
+    };
+    let submit = |window: &slint::Window| {
+        window.dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Control.into(),
+        });
+        tap(window, Key::Return.into());
+        window.dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Control.into(),
+        });
+    };
+    let store = Arc::new(HistoryStore::open_in_memory().unwrap());
+    let state = Arc::new(Mutex::new(Settings::default()));
+    let ui = HistoryWindow::new().unwrap();
+    history::connect(&ui, store.clone(), state.clone());
+    let phrase = "Перенести встречу на пятницу.";
+    let changed = "Перенести встречу на субботу.";
+    let first = store
+        .insert_entry(phrase, phrase, "Диктовка", "notepad.exe", 2.)
+        .unwrap();
+    let next = store
+        .insert_entry(phrase, phrase, "Диктовка", "notepad.exe", 2.)
+        .unwrap();
+    let id = first.to_string();
+    ui.set_search_query("нет совпадений".into());
+    ui.set_favorites_only(true);
+    ui.invoke_search_changed();
+    assert!(history::prepare_quick_edit(&ui, &store, &id, "устарело").is_err());
+    assert!(ui.get_favorites_only());
+    history::prepare_quick_edit(&ui, &store, &id, phrase).unwrap();
+    assert!(ui.get_editing() && ui.get_search_query().is_empty() && !ui.get_favorites_only());
+    assert_eq!(ui.get_selected_record().id.as_str(), id);
+    ui.window().set_size(PhysicalSize::new(940, 592));
+    ui.show().unwrap();
+    ui.invoke_focus_search();
+    ui.window().take_snapshot().unwrap();
+    tap(ui.window(), Key::Return.into());
+    assert!(ui.get_draft().contains('\n'), "Enter should add a newline");
+    assert!(history::prepare_quick_edit(&ui, &store, &next.to_string(), phrase).is_err());
+    assert!(ui.get_draft().contains('\n'));
+    tap(ui.window(), Key::Escape.into());
+    assert!(!ui.get_editing());
+    assert_eq!(ui.get_draft(), phrase);
+    ui.invoke_focus_search();
+    tap(ui.window(), "встречу".into());
+    assert_eq!(ui.get_search_query(), "встречу");
+    tap(ui.window(), Key::Return.into());
+    assert!(ui.get_editing());
+    ui.set_draft(changed.into());
+    submit(ui.window());
+    assert!(!ui.get_editing());
+    assert_eq!(
+        store.history_entry(first).unwrap().unwrap().final_text,
+        changed
+    );
+    assert_eq!(
+        store.history_entry(next).unwrap().unwrap().final_text,
+        phrase
+    );
+    assert!(history::prepare_quick_edit(&ui, &store, &id, phrase).is_err());
+    store.delete_entry(first).unwrap();
+    assert!(history::prepare_quick_edit(&ui, &store, &id, changed).is_err());
+    assert_eq!(ui.get_search_query(), "встречу");
+    history::prepare_quick_edit(&ui, &store, &next.to_string(), phrase).unwrap();
+    assert_eq!(ui.get_search_query(), "встречу");
+    ui.set_draft(changed.into());
+    snapshot(&ui, "daily-edit", 940, 592);
+    store
+        .insert_entry(phrase, phrase, "Диктовка", "notepad.exe", 2.)
+        .unwrap();
+    ui.invoke_save_edit();
+    // Search for a corrected word absent from the raw transcript, beyond page one.
+    for _ in 0..65 {
+        store
+            .insert_entry(phrase, phrase, "Диктовка", "notepad.exe", 2.)
+            .unwrap();
+    }
+    ui.set_search_query("субботу".into());
+    ui.invoke_search_changed();
+    assert_eq!(ui.get_selected_record().id, next.to_string());
+    ui.invoke_begin_edit();
+    ui.set_draft("Перенести встречу на среду.".into());
+    ui.invoke_save_edit();
+    assert!(ui.get_search_query().is_empty());
+    assert_eq!(ui.get_selected_record().id, next.to_string());
+    assert_eq!(ui.get_draft(), "Перенести встречу на среду.");
+
+    let home = SettingsWindow::new().unwrap();
+    recovery::connect_editor(&home, &ui, state, store);
+    home.set_active_tab(9);
+    recovery::remember(phrase, "", recovery::Delivery::Complete, "", false);
+    home.set_last_text(phrase.into());
+    home.window().set_size(PhysicalSize::new(936, 672));
+    home.show().unwrap();
+    home.invoke_edit_result();
+    home.window().take_snapshot().unwrap();
+    tap(home.window(), Key::Escape.into());
+    assert!(!home.get_editing_result());
+    assert_eq!(home.get_last_text(), phrase);
+    home.invoke_edit_result();
+    home.window().take_snapshot().unwrap();
+    home.set_result_draft(changed.into());
+    submit(home.window());
+    assert!(!home.get_editing_result());
+    assert_eq!(home.get_last_text(), changed);
+    home.hide().unwrap();
     recovery::clear();
 }
 
@@ -1178,6 +1672,29 @@ fn check_wizard_workflow() {
     ui.set_trial_status(crate::microphone_test::trial_feedback(trial).into());
     ui.set_trial_text(format!("{trial}.").into());
     snapshot(&ui, "quick-success", 850, 600);
+    let activation = ui.get_activation();
+    ui.set_shortcut("Right Alt".into());
+    ui.set_activation(onboarding::QuickOptions::from_settings(&Settings::default()).activation);
+    ui.set_clipboard_only(false);
+    ui.set_keep_history(true);
+    ui.set_quick_step(1);
+    ui.set_options_open(true);
+    ui.set_denoise(false);
+    snapshot(&ui, "first-defaults", 850, 600);
+    ui.set_quick_step(2);
+    snapshot(&ui, "first-result", 850, 600);
+    let intent = Rc::new(std::cell::Cell::new(None));
+    let observed = intent.clone();
+    ui.on_finish_quick_setup(move |defer, notepad| observed.set(Some((defer, notepad))));
+    click(752., 550.);
+    assert_eq!(intent.take(), Some((false, true)));
+    click(635., 550.);
+    assert_eq!(intent.take(), Some((false, false)));
+    ui.set_shortcut("F8".into());
+    ui.set_activation(activation);
+    ui.set_denoise(true);
+    ui.set_clipboard_only(true);
+    ui.set_keep_history(false);
     let fresh = HistoryStore::open_in_memory().unwrap();
     wizard::finish_quick(
         &ui,
@@ -1203,6 +1720,17 @@ fn check_wizard_workflow() {
     ui.set_use_local_engine(true);
     ui.set_current_step(1);
     snapshot(&ui, "advanced-presets", 850, 600);
+    assert!(!ui.get_comp_history());
+    assert!(!ui.get_comp_rewind());
+    click(300., 382.);
+    assert_eq!(ui.get_selected_preset(), 2);
+    assert!(ui.get_comp_code_protect());
+    assert!(!ui.get_comp_history() && !ui.get_comp_rewind());
+    ui.set_comp_rewind(true);
+    click(300., 227.);
+    assert_eq!(ui.get_selected_preset(), 0);
+    assert!(ui.get_comp_rewind() && !ui.get_comp_history());
+    ui.set_comp_rewind(false);
     ui.set_advanced_setup(true);
     snapshot(&ui, "advanced-options", 850, 600);
     ui.set_advanced_setup(false);
@@ -1293,6 +1821,10 @@ async fn offline_first_dictation() -> anyhow::Result<()> {
         .unwrap();
     assert!(result.success);
     assert_eq!(result.message, dictation.text);
+    let timings = home_ticket.latencies().unwrap();
+    assert!(timings.recognition_ms.is_some() && timings.model_wait_ms.is_some());
+    assert!(timings.processing_ms.is_some() && timings.output_ms.is_none());
+    println!("Local dictation timings: {timings:?}");
     let list = home.history.get_recent(2)?;
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].output_outcome, "В Molvi Flow");

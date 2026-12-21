@@ -218,9 +218,7 @@ pub fn connect(
                 .unwrap_or_default();
             let mut config = SpeculativeConfig::default();
             let prefs = settings.lock().unwrap_or_else(|e| e.into_inner());
-            if prefs.local_llm_enabled
-                || prefs.translation_backend == molvi_core::TranslationBackend::Gguf
-            {
+            if prefs.local_llm_enabled || prefs.translation_backend.is_local() {
                 config.refine_timeout = std::time::Duration::from_secs(140);
             }
             Arc::new(

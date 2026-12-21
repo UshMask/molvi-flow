@@ -1,4 +1,4 @@
-import { LearnPrompt } from "learn-prompt.slint";
+import { LearnPrompt, LearnedRule } from "learn-prompt.slint";
 import { ToolWindow, ToolAction, WindowHeading, SectionLabel, StatusLine } from "tool-window.slint";
 import { SettingsCard, SettingsColors } from "settings-controls.slint";
 import { LineEdit, TextEdit } from "editors.slint";
@@ -11,6 +11,7 @@ export struct HistoryRecord {
     timestamp: string,
     mode: string,
     target_app: string,
+    app-label: string,
     raw_text: string,
     final_text: string,
     duration: string,
@@ -41,6 +42,9 @@ export component HistoryWindow inherits ToolWindow {
     in-out property <string> learn-from;
     in-out property <string> learn-to;
     in-out property <string> learn-app;
+    in-out property <string> scope-name;
+    in-out property <string> learned-rule;
+    callback undo-rule();
     in-out property <int> learn-count;
     in-out property <bool> history-enabled: true;
     callback history-settings();
@@ -72,6 +76,17 @@ export component HistoryWindow inherits ToolWindow {
     callback learn(string);
     callback close-window();
 
+    public function focus-search() {
+        if !root.locked { search.focus(); search.select-all(); }
+    }
+    public function begin-edit() {
+        if !root.locked && root.selected-record.id != "" && root.learn-from == "" {
+            root.more = false;
+            root.editing = true;
+            root.status-message = "Ctrl + Enter — сохранить   ·   Esc — отменить";
+        }
+    }
+    private property <bool> can-save: root.draft != "" && root.draft != root.selected-record.final-text;
     select-record(row) => {
         root.more = false;
         root.generation += 1;
@@ -79,6 +94,7 @@ export component HistoryWindow inherits ToolWindow {
         root.editing = false;
         root.automatic = false;
         root.confirm-delete = false;
+        root.learned-rule = "";
         root.learn-from = "";
         root.learn-to = "";
         root.learn-app = "";
@@ -127,10 +143,11 @@ export component HistoryWindow inherits ToolWindow {
             VerticalLayout {
                 width: 320px;
                 spacing: 8px;
-                LineEdit {
+                search := LineEdit {
                     enabled: !root.locked;
                     text <=> root.search-query;
-                    placeholder-text: "Поиск по тексту…";
+                    placeholder-text: "Поиск по тексту · Enter для правки";
+                    accepted(text) => { root.begin-edit(); }
                     edited => { root.search-changed(); }
                 }
                 HorizontalLayout {
@@ -172,7 +189,7 @@ export component HistoryWindow inherits ToolWindow {
                                 HorizontalLayout {
                                     spacing: 6px;
                                     Text { text: (item.favorite ? "★ " : "") + item.timestamp; color: item.favorite ? SettingsColors.accent : SettingsColors.secondary; font-size: 12px; }
-                                    Text { text: item.target-app != "" ? item.target-app : item.mode; color: SettingsColors.accent; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; font-size: 12px; }
+                                    Text { text: item.app-label != "" ? item.app-label : item.mode; color: SettingsColors.accent; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; font-size: 12px; }
                                 }
                                 Text { text: item.final-text; font-size: 15px; height: 22px; color: SettingsColors.text; overflow: elide; }
                             }
@@ -198,12 +215,12 @@ export component HistoryWindow inherits ToolWindow {
             }
             SettingsCard {
                 horizontal-stretch: 1;
-                if root.records.length == 0 : Text {
+                if root.selected-record.id == "" : Text {
                     text: root.search-query == "" && root.application-filter == "" && root.date-filter == "" && !root.favorites-only ? "История пока пуста" : "По этим фильтрам ничего не найдено";
                     color: SettingsColors.secondary; wrap: word-wrap;
                     vertical-alignment: center; horizontal-alignment: center; vertical-stretch: 1;
                 }
-                if root.records.length > 0 : VerticalLayout {
+                if root.selected-record.id != "" : VerticalLayout {
                     spacing: 8px;
                     HorizontalLayout {
                         spacing: 8px;
@@ -223,9 +240,14 @@ export component HistoryWindow inherits ToolWindow {
                     }
                     if root.compare : TextEdit { font-size: 16px; wrap: word-wrap; text: root.selected-record.raw-text; read-only: true; vertical-stretch: 1; }
                     if root.compare || root.editing : SectionLabel { text: root.editing ? "Черновик" : "Итог"; }
-                    TextEdit { font-size: 18px; wrap: word-wrap; text <=> root.draft; read-only: !root.editing; vertical-stretch: 1; }
+                    TextEdit {
+                        font-size: 18px; wrap: word-wrap; text <=> root.draft; read-only: !root.editing; vertical-stretch: 1;
+                        correction: true;
+                        save-correction => { if root.can-save { root.save-edit(); } }
+                        cancel-correction => { root.select-record(root.selected-record); root.focus-search(); }
+                    }
                     if root.more && !root.editing && root.selected-record.metadata != "" : Text { text: root.selected-record.metadata; color: SettingsColors.secondary; wrap: word-wrap; font-size: 12px; }
-                    Text { text: root.selected-record.mode + (root.selected-record.target-app == "" ? "" : "  ·  " + root.selected-record.target-app) + "  ·  " + root.selected-record.duration + (root.selected-record.output-outcome == "" ? "" : "  ·  " + root.selected-record.output-outcome); color: SettingsColors.secondary; overflow: elide; }
+                    Text { text: root.selected-record.mode + (root.selected-record.app-label == "" ? "" : "  ·  " + root.selected-record.app-label) + "  ·  " + root.selected-record.duration + (root.selected-record.output-outcome == "" ? "" : "  ·  " + root.selected-record.output-outcome); color: SettingsColors.secondary; overflow: elide; }
                     if root.confirm-delete : HorizontalLayout {
                         spacing: 8px;
                         SectionLabel { text: "Удалить эту запись безвозвратно?"; horizontal-stretch: 1; vertical-alignment: center; }
@@ -250,7 +272,7 @@ export component HistoryWindow inherits ToolWindow {
                         spacing: 8px; alignment: end;
                         ToolAction { label: "Отмена"; clicked => { root.select-record(root.selected-record); } }
                         ToolAction { label: "Копировать"; enabled: root.draft != ""; clicked => { root.copy-record(root.draft); } }
-                        ToolAction { label: "Сохранить правку"; primary: true; enabled: root.draft != "" && root.draft != root.selected-record.final-text; clicked => { root.save-edit(); } }
+                        ToolAction { label: "Сохранить правку"; primary: true; enabled: root.can-save; clicked => { root.save-edit(); } }
                     }
                     if !root.locked : VerticalLayout {
                         spacing: 8px;
@@ -264,7 +286,7 @@ export component HistoryWindow inherits ToolWindow {
                             spacing: 8px;
                             if root.learn-from == "" : ToolAction { label: root.more ? "Свернуть" : "Ещё"; selected: root.more; clicked => { root.more = !root.more; } }
                             Rectangle { horizontal-stretch: 1; }
-                            if root.learn-from == "" : ToolAction { label: "Исправить"; clicked => { root.editing = true; root.more = false; root.status-message = "После правки одного термина можно добавить замену в словарь."; } }
+                            if root.learn-from == "" : ToolAction { label: "Исправить"; clicked => { root.begin-edit(); } }
                             ToolAction { label: "Вставить…"; enabled: root.draft != ""; clicked => { root.prepare-paste(root.draft); } }
                             ToolAction { label: "Копировать"; enabled: root.draft != ""; primary: true; clicked => { root.copy-record(root.draft); } }
                         }
@@ -272,7 +294,12 @@ export component HistoryWindow inherits ToolWindow {
                 }
             }
         }
+        if root.learned-rule != "" && root.learn-from == "" : LearnedRule {
+            summary: root.learned-rule;
+            undo => { root.undo-rule(); }
+        }
         if root.learn-from != "" : LearnPrompt {
+            scope-name: root.scope-name;
             learn-from: root.learn-from;
             learn-to: root.learn-to;
             learn-app: root.learn-app;

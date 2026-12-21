@@ -513,7 +513,6 @@ mod tests {
         let cfg = OnboardingConfig {
             preset_idx: 2,
             comp_code_protect: true,
-            comp_rewind: true,
             ..Default::default()
         };
 
@@ -532,8 +531,8 @@ mod tests {
             store.get_setting("comp_code_protect").unwrap(),
             Some("1".into())
         );
-        assert_eq!(store.get_setting("comp_rewind").unwrap(), Some("1".into()));
-        assert!(molvi_core::Settings::load(&store).rewind_enabled);
+        assert_eq!(store.get_setting("comp_rewind").unwrap(), Some("0".into()));
+        assert!(!molvi_core::Settings::load(&store).rewind_enabled);
     }
 
     #[test]

@@ -39,7 +39,20 @@ component LocalLineEdit inherits NativeLineEdit {
 }
 
 component LocalTextEdit inherits NativeTextEdit {
+    in property <bool> correction;
+    callback save-correction();
+    callback cancel-correction();
     key-pressed(event) => {
+        if root.correction && !root.read-only && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.shift {
+            if event.modifiers.control && event.text == Key.Return {
+                root.save-correction();
+                return accept;
+            }
+            if !event.modifiers.control && event.text == Key.Escape {
+                root.cancel-correction();
+                return accept;
+            }
+        }
         if event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.shift {
             if event.text == "м" || event.text == "М" {
                 if !root.read-only { root.paste(); }
@@ -63,6 +76,8 @@ export component LineEdit inherits Rectangle {
     in property <length> font-size <=> field.font-size;
     in-out property <string> text <=> field.text;
     in property <InputType> input-type <=> field.input-type;
+    callback accepted <=> field.accepted;
+    public function select-all() { field.select-all(); }
     callback edited <=> field.edited;
     accessible-role: none;
     forward-focus: field;
@@ -77,6 +92,11 @@ export component TextEdit inherits Rectangle {
     in property <length> font-size <=> field.font-size;
     in-out property <string> text <=> field.text;
     in property <TextWrap> wrap <=> field.wrap;
+    in property <bool> correction <=> field.correction;
+    callback save-correction <=> field.save-correction;
+    callback cancel-correction <=> field.cancel-correction;
+    init => { if root.correction && !root.read-only { field.focus(); } }
+    changed read-only => { if root.correction && !root.read-only { field.focus(); } }
     callback edited <=> field.edited;
     accessible-role: none;
     forward-focus: field;

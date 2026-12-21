@@ -45,6 +45,8 @@ try {
         'docs/quickstart.md', 'docs/troubleshooting.md', 'docs/WAKE-WORD-MODELS.md',
         'docs/architecture/SIGNED-UPDATES.md', 'android/PC_EXCHANGE.md',
         'docs/media/quick-mic.png', 'docs/media/quick-success.png', 'docs/media/examples.png', 'docs/media/speech-sample.png',
+        'docs/media/quick-edit.png', 'docs/media/dictionary-check.png',
+        'docs/media/preferences.png', 'docs/media/appearance-dark.png',
         'docs/media/correction.png', 'docs/media/words.png',
         'licenses/Tabler-Icons-MIT.txt', 'licenses/nnnoiseless/COPYING',
         'licenses/kenlm-rs/LICENSE', 'licenses/kenlm-rs/COPYING',

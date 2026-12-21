@@ -9,7 +9,7 @@ export component VoiceEdge inherits Rectangle {
     in property <bool> motion: true;
     in property <float> scale: 1;
     private property <float> strength: clamp(root.level, 0, 1);
-    animate strength { duration: root.motion ? 90ms : 0ms; }
+    animate strength { duration: root.motion ? 50ms : 0ms; }
     private property <float> position: root.processing && root.motion
         ? 0.5 + 0.46 * sin(360deg * mod(animation-tick(), 2600ms) / 2600ms) : 0.5;
     private property <length> axis: root.vertical ? root.height : root.width;

@@ -247,4 +247,78 @@ mod tests {
         assert!(server("", "m").is_err());
         assert!(server("http://localhost:9000/v1", "").is_err());
     }
+
+    // This fixture contains exactly one quantity and one deadline. English
+    // translations can use a 12-hour clock, but may not change either value.
+    fn keeps_sample_numbers(text: &str, target: &str) -> bool {
+        let digits: Vec<_> = text
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let normalized = text.to_ascii_lowercase().replace('.', "");
+        let words: Vec<_> = normalized
+            .split(|c: char| !c.is_alphanumeric() && c != ':')
+            .filter(|s| !s.is_empty())
+            .collect();
+        if words.contains(&"am") {
+            return false;
+        }
+        match digits.as_slice() {
+            ["12", "15", "00"] => words.contains(&"15:00") && !words.contains(&"pm"),
+            ["12", "3" | "03", "00"] if target == "en" => {
+                words
+                    .windows(2)
+                    .any(|w| matches!(w, ["3:00" | "03:00", "pm"]))
+                    || words.iter().any(|w| matches!(*w, "3:00pm" | "03:00pm"))
+            }
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn translation_sample_accepts_equivalent_deadlines_only() {
+        assert!(keeps_sample_numbers("12 макетов до 15:00.", "ru"));
+        assert!(keeps_sample_numbers("12 layouts by 3:00 PM.", "en"));
+        assert!(keeps_sample_numbers("12 layouts by 3:00 p.m.", "en"));
+        for bad in [
+            "112 by 15:00",
+            "12 by 3:00 AM",
+            "12 by 3:01 PM",
+            "12 by 13:00 PM",
+            "12 by 3:00",
+        ] {
+            assert!(!keeps_sample_numbers(bad, "en"));
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an explicit local translation server and model"]
+    async fn local_translation_pair() {
+        let model = std::env::var("MOLVI_TEST_LOCAL_MODEL").unwrap();
+        let url = server(&std::env::var("MOLVI_TEST_LOCAL_URL").unwrap(), &model).unwrap();
+        let mut settings = Settings {
+            translation_backend: TranslationBackend::Local,
+            translation_provider: "Custom".into(),
+            translation_url: url,
+            translate_model: model,
+            translation_source: "auto".into(),
+            ..Default::default()
+        };
+        let client = coordinator::translation_client(&settings).unwrap();
+        for (target, input) in [
+            ("en", "Пожалуйста, отправьте 12 макетов до 15:00."),
+            ("ru", "Please send 12 designs by 15:00."),
+        ] {
+            settings.translation_target = target.into();
+            let result = client
+                .edit_selection(input, &coordinator::translation_instruction(&settings))
+                .await
+                .unwrap();
+            println!("{target} — {result}");
+            assert!(keeps_sample_numbers(&result, target));
+            let cyrillic = result.chars().any(|c| ('А'..='я').contains(&c));
+            assert_eq!(cyrillic, target == "ru");
+            assert!(result.chars().filter(|c| c.is_alphabetic()).count() >= 8);
+        }
+    }
 }

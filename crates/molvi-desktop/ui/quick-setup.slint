@@ -26,7 +26,7 @@ export component QuickSetup inherits Rectangle {
     in-out property <bool> keep_history;
     in-out property <bool> denoise;
     in property <string> history_label;
-    callback finish_quick_setup(bool);
+    callback finish_quick_setup(bool, bool);
     in property <bool> first_setup;
     in property <bool> is_testing_mic;
     callback leave_microphone();
@@ -107,7 +107,7 @@ export component QuickSetup inherits Rectangle {
                 Rectangle { vertical-stretch: 1; }
                 if root.quick-step < 2 : VerticalLayout {
                     spacing: 8px; vertical-stretch: 0;
-                    Text { text: root.first-setup ? "На компьютере" : "Проверка на ПК"; color: SettingsColors.accent; font-weight: 600; font-size: 15px; }
+                    Text { text: root.first-setup ? "Распознавание на ПК" : "Проверка на ПК"; color: SettingsColors.accent; font-weight: 600; font-size: 15px; }
                     Text { text: root.first-setup ? "После загрузки модели можно диктовать без интернета." : "Проверка не изменит ваши настройки.";
                         color: SettingsColors.secondary; font-size: 14px; wrap: word-wrap; }
                 }
@@ -119,6 +119,7 @@ export component QuickSetup inherits Rectangle {
                     IslandHint { icon: @image-url("icons/dismiss.svg"); label: "Отменить · Esc"; }
                     IslandHint { icon: @image-url("icons/fold-preview.svg"); label: "Свернуть текст"; }
                     IslandHint { icon: @image-url("icons/pin.svg"); label: "Закрепить"; }
+                    if root.keep-history : IslandHint { icon: @image-url("icons/tabler/history.svg"); label: "История"; }
                 }
 
                 if root.quick-step == 1 : SettingsAction {
@@ -273,7 +274,7 @@ export component QuickSetup inherits Rectangle {
                     Text { text: root.trial_status; color: SettingsColors.text; wrap: word-wrap; vertical-alignment: center; }
                 }
                 if root.trial-text != "" : LineEdit { height: 42px; font-size: 16px; read-only: true; text: root.trial_text; placeholder-text: "Здесь появится распознанный текст"; }
-                Text { text: "Можно сказать свою фразу. Проба не попадёт в историю."; color: SettingsColors.muted; font-size: 13px; wrap: word-wrap; }
+                Text { text: "Проба остаётся здесь. Она не попадёт в историю или в другие окна."; color: SettingsColors.muted; font-size: 13px; wrap: word-wrap; }
                 if !root.trial_busy : HorizontalLayout {
                     alignment: start;
                     SettingsAction {
@@ -286,12 +287,12 @@ export component QuickSetup inherits Rectangle {
             }
             if root.quick_step == 2 && root.trial_text != "" : SettingsCard {
                 vertical-stretch: 0;
-                Text { text: root.clipboard-only ? "Текст останется в буфере обмена" : "Текст появится в активном поле"; color: SettingsColors.text; font-size: 16px; font-weight: 600; }
+                Text { text: root.clipboard-only ? "Следующая фраза — в буфер обмена" : "Следующая фраза — в поле ввода"; color: SettingsColors.text; font-size: 16px; font-weight: 600; }
                 Text {
-                    text: "После «Готово» " + (root.clipboard-only ? "" : "поставьте курсор в поле и ")
-                        + (root.activation == 1 ? "нажмите " + root.shortcut-label + " для начала и ещё раз для остановки."
-                        : root.activation == 2 ? "используйте " + root.shortcut-label + " для записи."
-                        : "удерживайте " + root.shortcut-label + " во время диктовки.")
+                    text: (root.first-setup ? "В Блокноте или другом приложении " : "После проверки ")
+                        + (root.clipboard-only ? "" : "поставьте курсор в поле и ")
+                        + (root.activation == 1 ? "нажмите " + root.shortcut-label + ", продиктуйте фразу и нажмите ещё раз."
+                        : "удерживайте " + root.shortcut-label + " во время диктовки и отпустите.")
                         + (root.clipboard-only ? " Вставьте текст через Ctrl+V." : "");
                     color: SettingsColors.secondary; font-size: 14px; wrap: word-wrap;
                 }
@@ -315,7 +316,7 @@ export component QuickSetup inherits Rectangle {
             if root.first-setup && (root.quick-step == 1 || root.skipped-preparation) : CheckBox {
                 text: root.history-label; checked <=> root.keep-history;
             }
-            if root.quick_step == 1 && root.trial_status != "" : Text { text: root.trial_status; color: SettingsColors.text; wrap: word-wrap; }
+            if root.quick_step == 1 && root.trial-text == "" && root.trial_status != "" : Text { text: root.trial_status; color: SettingsColors.text; wrap: word-wrap; }
             HorizontalLayout {
                 height: 36px;
                 spacing: 12px;
@@ -328,7 +329,7 @@ export component QuickSetup inherits Rectangle {
                 if root.quick_step == 1 && !root.model_busy && !root.local_model_ready : SettingsAction {
                     horizontal-stretch: 0;
                     label: "К настройкам без загрузки";
-                    clicked => { root.finish_quick_setup(true); }
+                    clicked => { root.finish_quick_setup(true, false); }
                 }
                 if root.quick_step == 1 && root.local_model_ready && !root.model_busy : SettingsAction {
                     horizontal-stretch: 0;
@@ -340,7 +341,12 @@ export component QuickSetup inherits Rectangle {
                     horizontal-stretch: 0;
                     label: !root.first_setup || root.trial_text != "" ? "Готово" : "Завершить без пробы";
                     primary: root.trial_text != "";
-                    clicked => { root.finish_quick_setup(false); }
+                    clicked => { root.finish_quick_setup(false, false); }
+                }
+                if root.first-setup && root.quick-step == 2 && root.trial-text != "" && !root.trial-busy && !root.is-testing-mic && !root.model-busy : SettingsAction {
+                    horizontal-stretch: 0;
+                    label: "Открыть Блокнот";
+                    clicked => { root.finish_quick_setup(false, true); }
                 }
             }
         }

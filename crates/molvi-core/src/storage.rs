@@ -14,6 +14,8 @@ pub struct HistoryMetadata {
     pub llm_provider: String,
     pub profile: String,
     pub scene: String,
+    pub style_icon: String,
+    pub style_badge: String,
     pub error: String,
 }
 impl HistoryMetadata {
@@ -73,6 +75,14 @@ pub struct NewHistoryEntry<'a> {
     pub target_app: &'a str,
     pub duration_seconds: f32,
     pub outcome: &'a str,
+}
+
+pub struct QuickEntry {
+    pub id: i64,
+    pub time: String,
+    pub text: String,
+    pub icon: String,
+    pub badge: String,
 }
 
 #[derive(Clone)]
@@ -266,6 +276,31 @@ impl HistoryStore {
     pub fn history_count(&self) -> Result<usize> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         Ok(conn.query_row("SELECT COUNT(*) FROM history", [], |row| row.get(0))?)
+    }
+
+    /// Small hover view. Skip failed attempts and avoid fetching raw speech.
+    pub fn quick_history(&self) -> Result<Vec<QuickEntry>> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut query = conn.prepare_cached(
+            "SELECT h.timestamp,h.final_text,COALESCE(o.details,'{}'),h.id
+             FROM history h LEFT JOIN history_output o ON o.history_id=h.id
+             WHERE length(trim(h.final_text))>0 ORDER BY h.id DESC LIMIT 10",
+        )?;
+        let mut local =
+            conn.prepare_cached("SELECT COALESCE(strftime('%d.%m %H:%M',?1,'localtime'),?1)")?;
+        let rows = query.query_map([], |row| {
+            let utc = humanize_timestamp(&row.get::<_, String>(0)?);
+            let meta: HistoryMetadata =
+                serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or_default();
+            Ok(QuickEntry {
+                id: row.get(3)?,
+                time: local.query_row([utc], |r| r.get(0))?,
+                text: row.get(1)?,
+                icon: meta.style_icon,
+                badge: meta.style_badge,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn get_recent(&self, limit: usize) -> Result<Vec<HistoryEntry>> {

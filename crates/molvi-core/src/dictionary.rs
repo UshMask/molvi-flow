@@ -104,6 +104,32 @@ impl HistoryStore {
             entry.id
         })
     }
+    /// Only remove the exact rule that was just confirmed. A stale notice
+    /// must never discard subsequent changes made in the dictionary editor.
+    pub fn undo_dictionary_addition(&self, entry: &DictionaryEntry) -> Result<()> {
+        self.dictionary_schema()?;
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = conn.execute(
+            "DELETE FROM dictionary_entries
+             WHERE id=?1 AND source=?2 AND replacement=?3 AND language=?4
+             AND application=?5 AND enabled=?6 AND kind=?7",
+            params![
+                entry.id,
+                entry.source,
+                entry.replacement,
+                entry.language,
+                entry.application,
+                entry.enabled,
+                entry.kind
+            ],
+        )?;
+        ensure!(
+            changed == 1,
+            "Правило уже изменено или удалено. Проверьте словарь."
+        );
+        Ok(())
+    }
+
     pub fn delete_dictionary_entry(&self, id: i64) -> Result<()> {
         self.dictionary_schema()?;
         let changed = self

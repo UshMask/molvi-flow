@@ -1,0 +1,292 @@
+import { ScrollView } from "std-widgets.slint";
+import { SettingsColors } from "settings-controls.slint";
+import { StyleButton, StyleIcon, StyleIcons } from "style-icons.slint";
+import { LayoutTextInput } from "editors.slint";
+
+export struct QuickItem { id: string, time: string, preview: string, body: string, badge: string, icon: StyleIcon }
+export struct DiffSpan { body: string, changed-text: bool }
+export struct DiffWord { spans: [DiffSpan] }
+export struct DiffLine { words: [DiffWord] }
+
+export component ChangesText inherits ScrollView {
+    in property <[DiffLine]> lines;
+    in property <color> highlight;
+    in property <color> ink;
+    horizontal-scrollbar-policy: always-off;
+    content-width: self.width;
+    content-height: max(self.height, paragraphs.preferred-height);
+    changed lines => { self.content-y = 0px; }
+    paragraphs := VerticalLayout {
+        width: root.width;
+        alignment: start;
+        padding-left: 6px;
+        padding-right: 14px;
+        for line in root.lines : FlexboxLayout {
+            alignment: start;
+            if line.words.length == 0 : Rectangle { width: 1px; height: 20px; }
+            for word in line.words : HorizontalLayout {
+                horizontal-stretch: 0;
+                height: 20px;
+                for part in word.spans : Rectangle {
+                    width: label.preferred-width + (part.changed-text ? 2px : 0px);
+                    height: 18px;
+                    border-radius: 3px;
+                    background: part.changed-text ? root.highlight.with-alpha(0.14) : transparent;
+                    label := Text {
+                        text: part.body;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        color: part.changed-text ? root.highlight : root.ink;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component ChangesPane inherits Rectangle {
+    in property <[DiffLine]> lines;
+    in property <string> title;
+    in property <color> highlight;
+    in property <color> ink;
+    Text {
+        x: 6px; y: 0px; height: 17px;
+        text: root.title; color: root.highlight; font-size: 12px; font-weight: 600;
+        vertical-alignment: center;
+    }
+    ChangesText {
+        y: 18px; height: max(0px, parent.height - self.y);
+        lines: root.lines; highlight: root.highlight; ink: root.ink;
+    }
+}
+
+component QuickAction inherits Rectangle {
+    in property <string> label;
+    in property <string> caption;
+    in property <image> glyph;
+    in property <color> ink;
+    in property <bool> selected;
+    callback activate();
+    height: 32px;
+    border-radius: 7px;
+    background: root.selected ? root.ink.with-alpha(0.18) : touch.has-hover ? root.ink.with-alpha(0.13) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.activate(); }
+    if root.caption != "" : Text { text: root.caption; color: root.ink; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+    if root.caption == "" : Image { width: 16px; height: 16px; source: root.glyph; colorize: root.ink; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.activate(); } }
+}
+
+component StyleStrip inherits HorizontalLayout {
+    in property <[StyleButton]> buttons;
+    in property <int> active: -1;
+    in property <bool> busy;
+    in property <color> ink;
+    in property <color> accent;
+    callback apply(int);
+    callback hint(string);
+    spacing: 5px;
+    height: 34px;
+    for style[i] in root.buttons : Rectangle {
+        border-radius: 8px;
+        background: i == root.active || hover.has-hover ? root.accent.with-alpha(0.20) : root.ink.with-alpha(0.07);
+        border-width: i == root.active ? 1px : 0px;
+        border-color: root.accent;
+        accessible-role: button;
+        accessible-label: "Применить и скопировать · " + style.name;
+        accessible-enabled: !root.busy;
+        accessible-action-default => { if !root.busy { root.apply(i); } }
+        if style.icon.key != "" : Image {
+            width: 17px; height: 17px;
+            source: style.icon.glyph;
+            colorize: i == root.active || hover.has-hover ? root.accent : root.ink;
+        }
+        if style.icon.key == "" : Text { text: style.badge; color: root.ink; horizontal-alignment: center; vertical-alignment: center; }
+        hover := TouchArea {
+            mouse-cursor: pointer;
+            changed has-hover => { root.hint(self.has-hover ? style.name : ""); }
+            clicked => { if !root.busy { root.apply(i); } }
+        }
+    }
+}
+
+export component QuickHistoryWindow inherits Window {
+    title: "Molvi Quick History";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 356px;
+    height: 336px;
+    in property <bool> light;
+    in-out property <[QuickItem]> records;
+    out property <[StyleIcon]> options: StyleIcons.items;
+    in-out property <int> current: -1;
+    in-out property <string> status;
+    in-out property <string> empty-text: "Здесь появятся ваши диктовки";
+    in property <[StyleButton]> styles;
+    in-out property <bool> busy;
+    in-out property <int> request;
+    in-out property <int> active-style: -1;
+    in-out property <string> result;
+    in-out property <string> problem;
+    private property <string> hovered-style;
+    in-out property <[DiffLine]> before-changes;
+    in-out property <[DiffLine]> after-changes;
+    in-out property <int> view: 0; // 0 original, 1 changes, 2 result
+    private property <bool> comparing: root.view == 1 && root.result != "";
+    callback apply-style(int);
+    public function clear-result() {
+        root.request += 1;
+        root.busy = false;
+        root.active-style = -1;
+        root.result = "";
+        root.status = "";
+        root.problem = "";
+        root.hovered-style = "";
+        root.view = 0;
+        root.before-changes = [];
+        root.after-changes = [];
+    }
+    function choose-style(index: int) {
+        if root.current < 0 { root.current = 0; }
+        root.hovered-style = "";
+        root.apply-style(index);
+    }
+    callback copy-text(string, int, int);
+    callback open-full();
+    callback edit-record(string, string);
+    callback dismiss();
+    private property <color> ink: light ? #1c2733 : SettingsColors.pale;
+    private property <color> dim: light ? #526579 : #afc1ce;
+    private property <color> accent: light ? SettingsColors.deep : SettingsColors.mic;
+    Rectangle {
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: root.light ? #becad6 : #405363;
+        background: root.light ? #f8fafc : #1d2833;
+        VerticalLayout {
+            padding: 10px; spacing: 5px;
+            HorizontalLayout {
+                height: 32px; spacing: 4px;
+                if root.current >= 0 : QuickAction {
+                    width: 32px; label: "К списку"; glyph: @image-url("icons/tabler/chevron-left.svg"); ink: root.ink;
+                    activate => { root.clear-result(); root.current = -1; }
+                }
+                if root.result == "" : Text {
+                    text: root.current < 0 ? "  Последние диктовки" : root.records[root.current].time;
+                    font-size: 15px; font-weight: 600; color: root.ink; vertical-alignment: center;
+                }
+                if root.current >= 0 && !root.busy && root.result == "" : QuickAction {
+                    width: 100px; label: "Исправить в истории"; caption: "Исправить"; ink: root.accent;
+                    activate => { root.edit-record(root.records[root.current].id, root.records[root.current].body); }
+                }
+                if root.result != "" : HorizontalLayout {
+                    spacing: 2px;
+                    for title[i] in ["Оригинал", "Изменения", "Результат"] : QuickAction {
+                        label: title; caption: title; selected: root.view == i;
+                        ink: self.selected ? root.accent : root.ink;
+                        activate => { root.view = i; root.status = ""; }
+                    }
+                }
+                QuickAction { width: 32px; label: "Закрыть"; glyph: @image-url("icons/dismiss.svg"); ink: root.dim; activate => { root.dismiss(); } }
+            }
+            if root.records.length == 0 : Text {
+                text: root.empty-text; color: root.dim; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
+            }
+            if root.records.length > 0 && root.current < 0 : ScrollView {
+                horizontal-scrollbar-policy: always-off;
+                VerticalLayout {
+                    alignment: start;
+                    for item[i] in root.records : Rectangle {
+                        height: i == 0 && root.styles.length > 0 ? 101px : 61px; border-radius: 8px;
+                        background: row-touch.has-hover ? root.accent.with-alpha(0.12) : transparent;
+                        Rectangle { y: parent.height - 1px; height: 1px; background: root.dim.with-alpha(0.14); }
+                        if item.icon.key != "" || item.badge == "" : Image {
+                            x: 8px; y: 22px; width: 17px; height: 17px;
+                            source: item.icon.key == "" ? @image-url("icons/tabler/microphone.svg") : item.icon.glyph;
+                            colorize: root.accent;
+                        }
+                        if item.icon.key == "" && item.badge != "" : Text {
+                            x: 4px; y: 22px; width: 25px; text: item.badge; font-size: 12px; color: root.accent; horizontal-alignment: center;
+                        }
+                        if i == 0 && root.styles.length > 0 : StyleStrip {
+                            x: 6px; y: 57px; width: parent.width - 18px;
+                            buttons: root.styles; ink: root.ink; accent: root.accent;
+                            apply(index) => { root.choose-style(index); }
+                            hint(name) => { root.hovered-style = name; }
+                        }
+                        Text { x: 36px; y: 9px; text: item.time; font-size: 11px; color: root.dim; }
+                        Text { x: 36px; y: 27px; width: parent.width - 80px; text: item.preview; overflow: elide; color: root.ink; font-size: 14px; }
+                        row-touch := TouchArea {
+                            x: 0px; y: 0px; height: i == 0 && root.styles.length > 0 ? 56px : 60px; width: parent.width - 40px; mouse-cursor: pointer;
+                            accessible-role: button; accessible-label: item.preview;
+                            clicked => { root.clear-result(); root.current = i; }
+                        }
+                        QuickAction {
+                            x: parent.width - 38px; y: 14px; width: 34px;
+                            glyph: @image-url("icons/tabler/copy.svg"); label: "Скопировать целиком"; ink: root.accent;
+                            activate => { root.copy-text(item.body,0,0); }
+                        }
+                    }
+                }
+            }
+            if root.current >= 0 : VerticalLayout {
+                spacing: 4px;
+                Rectangle {
+                    if root.comparing : VerticalLayout {
+                        spacing: 3px;
+                        ChangesPane {
+                            title: "До"; lines: root.before-changes; ink: root.ink;
+                            highlight: root.light ? #ac263b : #ff9aab;
+                        }
+                        Rectangle { height: 1px; background: root.dim.with-alpha(0.22); }
+                        ChangesPane {
+                            title: "После"; lines: root.after-changes; ink: root.ink;
+                            highlight: root.light ? #006b4b : #79e7b6;
+                        }
+                    }
+                    ScrollView {
+                        visible: !root.comparing;
+                        horizontal-scrollbar-policy: always-off;
+                        VerticalLayout {
+                            alignment: start; padding: 6px;
+                            body := LayoutTextInput {
+                                text: root.view == 0 || root.result == "" ? root.records[root.current].body : root.result;
+                                font-size: 15px; color: root.ink; wrap: word-wrap;
+                                read-only: true; single-line: false;
+                                selection-background-color: #297a71; selection-foreground-color: white;
+                            }
+                        }
+                    }
+                }
+                if root.problem != "" : Text { text: root.problem; color: root.light ? #a02932 : #ffb8ad; wrap: word-wrap; font-size: 12px; }
+                if root.styles.length > 0 : StyleStrip {
+                    buttons: root.styles; active: !root.busy && root.view == 0 ? -1 : root.active-style; busy: root.busy;
+                    ink: root.ink; accent: root.accent;
+                    apply(index) => { root.choose-style(index); }
+                    hint(name) => { root.hovered-style = name; }
+                }
+                HorizontalLayout {
+                    height: 32px;
+                    if !root.comparing : QuickAction {
+                        label: "Копировать выделенное"; caption: "Копировать выделенное";
+                        ink: root.accent;
+                        activate => { if body.anchor-position-byte-offset != body.cursor-position-byte-offset { root.copy-text(body.text,body.anchor-position-byte-offset,body.cursor-position-byte-offset); } else { root.status = "Выделите фрагмент"; } }
+                    }
+                    QuickAction {
+                        width: root.comparing ? parent.width : 100px;
+                        label: self.caption; caption: root.comparing ? "Копировать результат" : "Весь текст"; ink: root.ink;
+                        activate => { root.copy-text(root.view == 0 ? root.records[root.current].body : root.result,0,0); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 32px;
+                Text { text: root.busy ? "Обрабатываю…" : root.hovered-style != "" ? root.hovered-style + " · в буфер" : root.status != "" ? root.status : root.records.length > 0 && root.styles.length > 0 ? "Стиль → в буфер" : ""; font-size: 12px; color: root.accent; vertical-alignment: center; overflow: elide; }
+                QuickAction { width: 115px; caption: "Вся история  ↗"; label: "Вся история"; ink: root.accent; activate => { root.open-full(); } }
+            }
+        }
+    }
+}

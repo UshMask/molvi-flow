@@ -328,18 +328,56 @@ fn build_terms(vocabulary: &str) -> Vec<Term> {
     terms
 }
 
-fn match_builtin_token(token: &str) -> Option<String> {
-    let lower = token.to_lowercase();
+/// "Питон" is also a snake. Require nearby programming context before
+/// rewriting it, and never reach across punctuation or a sentence boundary.
+/// An explicit user replacement takes precedence over this built-in rule.
+fn python_context(text: &str, words: &[(usize, usize)], index: usize, lower: &str) -> bool {
+    let (begin, end) = words[index];
+    if lower == "питон"
+        && words.get(index + 1).is_some_and(|&(next, stop)| {
+            text[end..next].trim_matches(' ').is_empty()
+                && matches!(&text[next..stop], "2" | "3")
+                && text[stop..]
+                    .strip_prefix('.')
+                    .is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit()))
+        })
+    {
+        return true;
+    }
+    let Some(&(start, stop)) = words[..index].last() else {
+        return false;
+    };
+    if !text[stop..begin].trim_matches(' ').is_empty() {
+        return false;
+    }
+    match text[start..stop].to_lowercase().as_str() {
+        "в" | "на" => lower == "питоне",
+        "язык"
+        | "языке"
+        | "программирования"
+        | "версия"
+        | "версию"
+        | "установи"
+        | "установить"
+        | "обнови"
+        | "скрипт"
+        | "интерпретатор" => true,
+        _ => false,
+    }
+}
+
+fn match_builtin_token(text: &str, words: &[(usize, usize)], index: usize) -> Option<String> {
+    let (start, end) = words[index];
+    let lower = text[start..end].to_lowercase();
     for &(source, canonical) in BUILTIN_TERMS {
-        if lower == source {
-            return Some(canonical.to_string());
-        }
         if let Some(suffix) = lower.strip_prefix(source) {
-            // "раст" is the most collision-prone stem ("расти", "растёт"): only noun case endings.
-            let allowed = if source == "раст" {
-                matches!(suffix, "" | "а" | "е" | "ом" | "у")
-            } else {
-                is_russian_case_ending(suffix)
+            let allowed = match source {
+                // Exclude the verbs "расти", "расту", "растёт".
+                "раст" => matches!(suffix, "" | "а" | "е" | "ом"),
+                "питон" => {
+                    is_russian_case_ending(suffix) && python_context(text, words, index, &lower)
+                }
+                _ => is_russian_case_ending(suffix),
             };
             if allowed {
                 return Some(canonical.to_string());
@@ -659,7 +697,7 @@ fn fix_impl(text: &str, vocabulary: &str, use_builtin: bool) -> String {
                 replacement = match_terms(token, &candidate_words, &terms, None);
             }
             if replacement.is_none() && use_builtin {
-                replacement = match_builtin_token(token);
+                replacement = match_builtin_token(text, &words, index);
             }
         }
 
@@ -850,6 +888,29 @@ mod tests {
     fn fixes_builtin_homophones() {
         assert_eq!(fix_terms("Дипсик и депсик"), "DeepSeek и DeepSeek");
         assert_eq!(fix_terms("Надо чатгпт спросить"), "Надо ChatGPT спросить");
+    }
+
+    #[test]
+    fn ambiguous_stems_preserve_ordinary_russian_and_respect_explicit_aliases() {
+        for line in [
+            "В террариуме живёт питон.",
+            "Мы видели питона. Длина питона три метра.",
+            "Питон 3 метра в длину.",
+            "Установи. Питон спит.",
+            "Я расту и развиваюсь.",
+        ] {
+            assert_eq!(fix_terms(line), line);
+        }
+        assert_eq!(
+            fix_terms("Скрипт на питоне, установи питон 3.12."),
+            "Скрипт на Python, установи Python 3.12."
+        );
+        assert_eq!(fix_terms("Питон 3.10"), "Python 3.10");
+        assert_eq!(fix_terms("Проект на пайтоне"), "Проект на Python");
+        assert_eq!(
+            fix_terms_with_vocabulary("Запусти питон", "питон => Python"),
+            "Запусти Python"
+        );
     }
 
     #[test]

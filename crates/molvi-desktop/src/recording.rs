@@ -165,10 +165,12 @@ pub fn connect(
             let Some(w) = weak.upgrade() else { return };
             w.set_plan_revision(w.get_plan_revision().wrapping_add(1));
             if reset {
+                w.set_style_slot(0);
                 w.set_override_polish(false);
                 w.set_override_translation(false);
             }
-            let settings = state.lock().unwrap().clone();
+            let mut settings = state.lock().unwrap().clone();
+            crate::styles::apply(&mut settings, w.get_style_slot());
             let target = history.lock().unwrap().observe(TargetWindow::current());
             let process = ActiveAppContext::for_process(target.process_id()).process_name;
             let stages = resolve_scenario(&settings, &store, &process)
@@ -250,6 +252,7 @@ pub fn connect(
                 "EN" if w.get_override_polish() => "BOTH",
                 other => other,
             };
+            crate::styles::apply(&mut config, w.get_style_slot());
             let scenario = match prepare(&mut config, &store, &app_ctx.process_name, mode_label) {
                 Ok(scenario) => scenario,
                 Err(error) => {
@@ -257,9 +260,10 @@ pub fn connect(
                     return;
                 }
             };
-            let Some(ticket) = sessions.begin_scenario(config, scenario) else {
+            let Some(mut ticket) = sessions.begin_scenario(config, scenario) else {
                 return;
             };
+            ticket.style_slot = usize::try_from(w.get_style_slot()).ok();
             *target_window.lock().unwrap() = target;
             *active_session.lock().unwrap() = Some(ticket.clone());
             if let Some(target) = target {
@@ -614,6 +618,7 @@ pub fn connect(
                 return;
             };
             let mode_label = island_mode(&w);
+            crate::styles::apply(&mut config, w.get_style_slot());
             let scenario = match prepare(&mut config, &store, &app_ctx.process_name, mode_label) {
                 Ok(scenario) => scenario,
                 Err(error) => {
@@ -621,9 +626,10 @@ pub fn connect(
                     return;
                 }
             };
-            let Some(ticket) = sessions.begin_scenario(config, scenario) else {
+            let Some(mut ticket) = sessions.begin_scenario(config, scenario) else {
                 return;
             };
+            ticket.style_slot = usize::try_from(w.get_style_slot()).ok();
             if !ticket.transition(SessionState::Snapshotting) {
                 return;
             }

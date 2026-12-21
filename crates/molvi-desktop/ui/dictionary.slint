@@ -3,6 +3,7 @@ import { SettingsCard, SettingsColors } from "settings-controls.slint";
 import { LineEdit, TextEdit } from "editors.slint";
 import { ScrollView, ListView } from "std-widgets.slint";
 import { ComboBox, CheckBox } from "form-controls.slint";
+import { ChangesText, DiffLine } from "quick-history.slint";
 import { ActionArea } from "action-area.slint";
 
 export struct DictionaryRow {
@@ -34,6 +35,25 @@ export component DictionaryWindow inherits ToolWindow {
     callback save-entry();
     callback delete-entry();
     in-out property <string> sample;
+    in-out property <string> test-input;
+    in-out property <string> test-language;
+    in-out property <[string]> test-apps;
+    in-out property <[string]> test-keys;
+    in-out property <int> test-scope;
+    in-out property <string> baseline;
+    in-out property <string> personalized;
+    in-out property <string> verdict;
+    in-out property <[DiffLine]> before-lines;
+    in-out property <[DiffLine]> after-lines;
+    callback prepare-test();
+    callback test-phrase();
+    public function clear-test() {
+        root.baseline = "";
+        root.personalized = "";
+        root.verdict = "";
+        root.before-lines = [];
+        root.after-lines = [];
+    }
     in-out property <[TermCandidate]> suggestions;
     in-out property <int> chosen-count;
     in-out property <bool> from-history: true;
@@ -76,11 +96,13 @@ export component DictionaryWindow inherits ToolWindow {
         HorizontalLayout {
             spacing: 8px;
             WindowHeading { text: "Словарь"; horizontal-stretch: 1; }
-            for tab[i] in ["Слова и замены", "Подбор слов", "Импорт и экспорт"] : ToolAction {
+            for tab[i] in ["Слова и замены", "Подбор слов", "Импорт и экспорт", "Проверка"] : ToolAction {
                 label: tab; selected: root.page == i; enabled: !root.deleting && !root.dirty;
                 clicked => {
                     root.page = i;
                     root.status = "";
+                    root.clear-test();
+                    if i == 3 { root.prepare-test(); }
                     if i == 1 && root.from-history && root.suggestions.length == 0 { root.collect-terms(true); }
                 }
             }
@@ -230,6 +252,38 @@ export component DictionaryWindow inherits ToolWindow {
                 ToolAction { label: "Добавить в словарь · " + root.chosen-count; enabled: root.chosen-count > 0; primary: true; clicked => { root.add-terms(); } }
                 ToolAction { label: "Очистить"; clicked => { root.sample = ""; root.suggestions = []; root.chosen-count = 0; root.status = ""; } }
             }
+        }
+        if root.page == 3 : VerticalLayout {
+            spacing: 12px;
+            HorizontalLayout {
+                SectionLabel { text: "Проверка своей фразы"; vertical-alignment: center; horizontal-stretch: 1; }
+                Text { text: "На этом ПК  ·  Без записи в историю"; color: SettingsColors.muted; vertical-alignment: center; }
+            }
+            TextEdit { text <=> root.test-input; height: 90px; accessible-label: "Фраза для проверки"; edited => { root.clear-test(); } }
+            HorizontalLayout {
+                spacing: 10px; height: 38px;
+                ComboBox { horizontal-stretch: 1; model: root.test-apps; current-index <=> root.test-scope;
+                    selected(value) => { root.clear-test(); } }
+                LineEdit { width: 116px; text <=> root.test-language; placeholder-text: "Язык, ru"; edited => { root.clear-test(); } }
+                ToolAction { label: "Очистить"; clicked => { root.test-input = ""; root.clear-test(); } }
+                ToolAction { label: "Проверить"; primary: true; enabled: root.test-input != ""; clicked => { root.test-phrase(); } }
+            }
+            HorizontalLayout {
+                spacing: 12px; vertical-stretch: 1;
+                for name[i] in ["Без личного словаря", "С личным словарём"] : SettingsCard {
+                    horizontal-stretch: 1;
+                    Text { text: name; font-size: 15px; font-weight: 600; color: i == 0 ? SettingsColors.secondary : SettingsColors.accent; }
+                    if root.verdict == "" : Text { text: "Здесь появится результат"; color: SettingsColors.muted; vertical-alignment: top; }
+                    if root.verdict != "" : ChangesText {
+                        vertical-stretch: 1;
+                        lines: i == 0 ? root.before-lines : root.after-lines;
+                        highlight: i == 0 ? SettingsColors.error : SettingsColors.accent;
+                        ink: SettingsColors.text;
+                    }
+                }
+            }
+            Text { text: root.verdict != "" ? root.verdict : "Введите фразу так, как её услышала программа. Выберите приложение и язык. Сравнение использует сохранённые правила без перевода и ИИ.";
+                color: SettingsColors.secondary; wrap: word-wrap; min-height: 40px; }
         }
         if root.page == 2 : ScrollView {
             horizontal-scrollbar-policy: always-off;

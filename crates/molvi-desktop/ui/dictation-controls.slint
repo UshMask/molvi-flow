@@ -78,6 +78,56 @@ export component ToolTile inherits ActionSurface {
     }
 }
 
+// Shared by the eight direct destinations on the settings overview.
+export component SettingsTile inherits ActionSurface {
+    in property <image> glyph;
+    in property <string> detail;
+    in property <string> status;
+    in property <bool> highlighted;
+    accessible-description: detail + ". " + status;
+    height: 100px;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: 12px;
+    background: self.pressed ? SettingsColors.active : self.hover ? SettingsColors.raised : SettingsColors.surface;
+    VerticalLayout {
+        padding-left: 15px; padding-right: 15px;
+        spacing: 5px; alignment: center;
+        HorizontalLayout {
+            height: 23px; spacing: 8px;
+            Image { source: root.glyph; width: 20px; height: 20px; colorize: SettingsColors.accent; }
+            Text {
+                text: root.label; font-size: 16px; font-weight: 600; color: SettingsColors.text;
+                vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+            }
+            Image { source: @image-url("icons/tabler/chevron-right.svg"); width: 16px; height: 16px; colorize: SettingsColors.muted; }
+        }
+        Text { text: root.detail; font-size: 13px; overflow: elide; color: SettingsColors.secondary; }
+        Text {
+            text: root.status; font-size: 13px; overflow: elide;
+            color: root.highlighted ? SettingsColors.accent : SettingsColors.muted;
+        }
+    }
+}
+
+export component ShortcutAction inherits ActionSurface {
+    accessible-label: "Изменить горячую клавишу. " + root.label;
+    height: 38px;
+    width: key-label.preferred-width + 50px;
+    border-radius: 7px;
+    background: self.pressed ? SettingsColors.active : self.hover ? SettingsColors.raised : SettingsColors.surface;
+    Rectangle {
+        border-radius: 7px; border-width: 1px;
+        border-color: root.hover ? SettingsColors.accent : SettingsColors.field-border;
+    }
+    key-label := Text { x: 13px; text: root.label; color: SettingsColors.text; font-size: 17px; }
+    Image {
+        x: parent.width - 28px; width: 16px; height: 16px;
+        source: @image-url("icons/tabler/pencil.svg"); colorize: SettingsColors.secondary;
+    }
+}
+
 export component MenuRow inherits ActionSurface {
     in property <string> status;
     in property <bool> highlighted;

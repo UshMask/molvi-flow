@@ -62,8 +62,114 @@ fn refresh(ui: &DictionaryWindow, store: &HistoryStore) -> anyhow::Result<()> {
     }
     Ok(())
 }
+fn prepare_test(ui: &DictionaryWindow, store: &HistoryStore) -> anyhow::Result<()> {
+    ui.invoke_clear_test();
+    let mut keys = vec![slint::SharedString::default()];
+    let mut labels = vec![slint::SharedString::from("Только общие правила")];
+    let mut selected = 0;
+    for rule in store.dictionary_entries()? {
+        let app = rule.application;
+        let name = crate::history::scope_label(&app);
+        if name.is_empty() || keys.iter().any(|key| key.eq_ignore_ascii_case(&app)) {
+            continue;
+        }
+        if app.eq_ignore_ascii_case(&ui.get_application()) {
+            selected = keys.len() as i32;
+        }
+        labels.push(
+            if name == app {
+                name
+            } else {
+                format!("{name} · {app}")
+            }
+            .into(),
+        );
+        keys.push(app.into());
+    }
+    let settings = molvi_core::Settings::load(store);
+    let lang = if !ui.get_language().is_empty() {
+        ui.get_language().to_string()
+    } else if !settings.use_local_engine {
+        settings.stt_lang
+    } else if settings.local_asr_model == molvi_core::LocalAsrModel::MultilingualV2 {
+        settings.local_asr_language
+    } else {
+        "ru".into()
+    };
+    ui.set_test_language(lang.into());
+    ui.set_test_keys(ModelRc::new(VecModel::from(keys)));
+    ui.set_test_apps(ModelRc::new(VecModel::from(labels)));
+    ui.set_test_scope(selected);
+    if ui.get_test_input().is_empty() {
+        ui.set_test_input(ui.get_source());
+    }
+    Ok(())
+}
+
+fn test_phrase(ui: &DictionaryWindow, store: &HistoryStore) -> anyhow::Result<()> {
+    ui.invoke_clear_test();
+    ui.set_status("".into());
+    let text = ui.get_test_input();
+    anyhow::ensure!(!text.trim().is_empty(), "Введите фразу для проверки.");
+    anyhow::ensure!(
+        text.chars().count() <= 1500,
+        "Для проверки выберите фрагмент до 1500 символов."
+    );
+    let app = ui
+        .get_test_keys()
+        .row_data(ui.get_test_scope() as usize)
+        .ok_or_else(|| anyhow::anyhow!("Выберите приложение заново."))?;
+    let settings = molvi_core::Settings::load(store);
+    let scoped = store.dictionary_vocabulary(&app, ui.get_test_language().trim())?;
+    let vocabulary = format!("{scoped}\n{}", settings.vocabulary_text);
+    let plain = crate::coordinator::apply_text_rules(&text, &settings, "");
+    let actual = crate::coordinator::apply_text_rules(&text, &settings, &vocabulary);
+    ui.set_verdict(
+        if !settings.fix_terms_by_rules {
+            "Автозамена по словарю выключена. Включите её в настройках обработки текста."
+        } else if plain == actual {
+            "Оба варианта совпали. Проверьте написание слова, приложение и язык."
+        } else {
+            "Личный словарь изменил текст. Проверены только сохранённые правила, без ИИ и перевода."
+        }
+        .into(),
+    );
+    let (before, after) = crate::quick_history::comparison_lines(&plain, &actual);
+    ui.set_before_lines(before);
+    ui.set_after_lines(after);
+    ui.set_baseline(plain.into());
+    ui.set_personalized(actual.into());
+    Ok(())
+}
+
 pub fn connect(ui: &DictionaryWindow, settings: &SettingsWindow, store: Arc<HistoryStore>) {
     let id = Arc::new(Mutex::new(0i64));
+    let weak = ui.as_weak();
+    ui.window().on_close_requested(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_test_input("".into());
+            ui.invoke_clear_test();
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
+    let weak = ui.as_weak();
+    let db = store.clone();
+    ui.on_prepare_test(move || {
+        if let Some(ui) = weak.upgrade() {
+            if let Err(e) = prepare_test(&ui, &db) {
+                ui.set_status(e.to_string().into());
+            }
+        }
+    });
+    let weak = ui.as_weak();
+    let db = store.clone();
+    ui.on_test_phrase(move || {
+        if let Some(ui) = weak.upgrade() {
+            if let Err(e) = test_phrase(&ui, &db) {
+                ui.set_status(e.to_string().into());
+            }
+        }
+    });
     ui.on_query_changed({
         let weak = ui.as_weak();
         let store = store.clone();
@@ -83,6 +189,9 @@ pub fn connect(ui: &DictionaryWindow, settings: &SettingsWindow, store: Arc<Hist
                 ui.set_bulk(molvi_core::Settings::load(&store).vocabulary_text.into());
                 if let Err(e) = refresh(&ui, &store) {
                     ui.set_status(e.to_string().into());
+                }
+                if ui.get_page() == 3 {
+                    ui.invoke_prepare_test();
                 }
                 let _ = ui.show();
             }

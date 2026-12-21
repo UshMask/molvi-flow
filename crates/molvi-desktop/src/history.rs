@@ -29,6 +29,7 @@ pub(crate) fn record(e: HistoryEntry) -> HistoryRecord {
         id: e.id.to_string().into(),
         timestamp: e.timestamp.into(),
         mode: e.mode.into(),
+        app_label: scope_label(&e.target_app).into(),
         target_app: e.target_app.into(),
         output_outcome: e.output_outcome.into(),
         metadata: e.metadata.summary().into(),
@@ -45,7 +46,56 @@ pub fn refresh(ui: &HistoryWindow, store: &HistoryStore) {
     load(ui, store, "");
 }
 
+/// Resolve an island snapshot by ID and text, never by its position in the list.
+/// Leave the current editor and filters intact on failure.
+pub(crate) fn prepare_quick_edit(
+    ui: &HistoryWindow,
+    store: &HistoryStore,
+    id: &str,
+    expected: &str,
+) -> Result<()> {
+    ensure!(!ui.get_locked(), "Сначала завершите действие в истории.");
+    let id: i64 = id.parse()?;
+    let count = ui.get_limit().max(PAGE_SIZE) as usize;
+    let mut entries = store.local_history_page(&filter(ui), None, count + 1, false)?;
+    let reset = !entries.iter().take(count).any(|e| e.id == id);
+    if reset {
+        entries = store.local_history_page(&HistoryFilter::default(), None, count + 1, false)?;
+    }
+    let entry = entries
+        .iter()
+        .take(count)
+        .find(|e| e.id == id)
+        .ok_or_else(|| anyhow::anyhow!("Запись недоступна. Обновите список."))?;
+    ensure!(
+        entry.final_text == expected,
+        "Текст изменился. Откройте запись заново."
+    );
+    let selected = record(entry.clone());
+    if reset {
+        ui.set_search_query("".into());
+        ui.set_application_filter("".into());
+        ui.set_date_filter("".into());
+        ui.set_favorites_only(false);
+    }
+    ui.set_more_available(entries.len() > count);
+    ui.set_records(ModelRc::new(VecModel::from(
+        entries
+            .into_iter()
+            .take(count)
+            .map(record)
+            .collect::<Vec<_>>(),
+    )));
+    ui.invoke_select_record(selected);
+    ui.invoke_begin_edit();
+    Ok(())
+}
+
 fn load(ui: &HistoryWindow, store: &HistoryStore, message: &str) {
+    load_page(ui, store, message, false);
+}
+
+fn load_page(ui: &HistoryWindow, store: &HistoryStore, message: &str, after_edit: bool) {
     trial_status(ui, store);
     let count = ui.get_limit().max(PAGE_SIZE) as usize;
     let selected_id = ui.get_selected_record().id;
@@ -57,10 +107,34 @@ fn load(ui: &HistoryWindow, store: &HistoryStore, message: &str) {
     }
     ui.set_more_available(records.len() > count);
     records.truncate(count);
-    let selected = records
-        .iter()
-        .find(|r| r.id == selected_id)
-        .or_else(|| records.first());
+    // An edited search hit can fall outside the newest page once we clear the query.
+    // Keep that record visible without loading every intervening page.
+    if after_edit && !records.iter().any(|r| r.id == selected_id) {
+        if !ui.get_search_query().is_empty() {
+            ui.set_search_query("".into());
+            load_page(
+                ui,
+                store,
+                "Правка сохранена. Поиск сброшен, чтобы показать исправленный текст.",
+                true,
+            );
+            return;
+        }
+        if let Ok(id) = selected_id.parse::<i64>() {
+            if let Ok(rows) = store.local_history_page(&filter(ui), id.checked_add(1), 1, false) {
+                if let Some(entry) = rows.into_iter().find(|e| e.id == id) {
+                    records.insert(0, record(entry));
+                }
+            }
+        }
+    }
+    let selected = records.iter().find(|r| r.id == selected_id).or_else(|| {
+        if after_edit {
+            None
+        } else {
+            records.first()
+        }
+    });
     ui.invoke_select_record(selected.cloned().unwrap_or_default());
     ui.set_records(ModelRc::new(VecModel::from(records)));
     ui.set_status_message(status.into());
@@ -138,7 +212,11 @@ pub(crate) fn correction(before: &str, after: &str) -> Option<(String, String)> 
     Some((from.join(" "), to.join(" ")))
 }
 
-fn private_record(store: &HistoryStore, settings: &Settings, row: &HistoryRecord) -> Result<bool> {
+pub(crate) fn private_record(
+    store: &HistoryStore,
+    settings: &Settings,
+    row: &HistoryRecord,
+) -> Result<bool> {
     if row.local_only
         || crate::recording::resolve_scenario(settings, store, &row.target_app)?
             .is_some_and(|s| s.local_only)
@@ -199,6 +277,45 @@ pub(crate) fn save_correction(
     Ok(pair.map(|(from, to)| Suggestion { from, to, count }))
 }
 
+pub(crate) fn scope_label(app: &str) -> String {
+    match app.trim().to_ascii_lowercase().as_str() {
+        "" | "unknown.exe" | "unknown" | "default" => "",
+        "notepad.exe" => "Блокнот",
+        "winword.exe" => "Microsoft Word",
+        "excel.exe" => "Microsoft Excel",
+        "outlook.exe" | "olk.exe" => "Outlook",
+        "code.exe" => "VS Code",
+        "msedge.exe" => "Microsoft Edge",
+        "chrome.exe" => "Google Chrome",
+        "firefox.exe" => "Firefox",
+        "telegram.exe" => "Telegram",
+        "codex.exe" => "Codex",
+        "cursor.exe" => "Cursor",
+        "chatgpt.exe" => "ChatGPT",
+        _ => app.trim(),
+    }
+    .to_owned()
+}
+
+pub(crate) fn learned_label(entry: &DictionaryEntry) -> String {
+    let scope = if entry.application.is_empty() {
+        "Все приложения".to_owned()
+    } else {
+        scope_label(&entry.application)
+    };
+    format!("{} → {}  ·  {scope}", entry.source, entry.replacement)
+}
+
+pub(crate) fn undo_rule(store: &HistoryStore, entry: Option<DictionaryEntry>) -> String {
+    match entry {
+        Some(rule) => match store.undo_dictionary_addition(&rule) {
+            Ok(()) => "Замена удалена из словаря. Правка текста сохранена.".into(),
+            Err(err) => err.to_string(),
+        },
+        None => "Откройте словарь для изменения правила.".into(),
+    }
+}
+
 pub(crate) fn accept_correction(
     store: &HistoryStore,
     settings: &Settings,
@@ -207,7 +324,7 @@ pub(crate) fn accept_correction(
     from: String,
     to: String,
     app: String,
-) -> Result<&'static str> {
+) -> Result<(DictionaryEntry, &'static str)> {
     let row = record(
         store
             .history_entry(id)?
@@ -221,12 +338,17 @@ pub(crate) fn accept_correction(
         may_suggest(store, settings, &row, false),
         "Настройки приватности изменились. Замена не добавлена."
     );
-    remember(store, from, to, app)?;
-    Ok(if settings.fix_terms_by_rules {
-        "Замена сохранена в словаре"
+    ensure!(
+        app.is_empty() || !scope_label(&app).is_empty(),
+        "Приложение не определено."
+    );
+    let entry = remember(store, from, to, app)?;
+    let message = if settings.fix_terms_by_rules {
+        "Замена добавлена в словарь"
     } else {
         "Замена сохранена. Для применения включите автозамену по словарю."
-    })
+    };
+    Ok((entry, message))
 }
 
 pub(crate) fn remember(
@@ -234,8 +356,8 @@ pub(crate) fn remember(
     source: String,
     replacement: String,
     application: String,
-) -> Result<()> {
-    let entry = DictionaryEntry {
+) -> Result<DictionaryEntry> {
+    let mut entry = DictionaryEntry {
         id: 0,
         kind: "correction".into(),
         source,
@@ -253,8 +375,8 @@ pub(crate) fn remember(
         }),
         "Для этого слова уже есть запись. Измените её в словаре."
     );
-    store.save_dictionary_entry(&entry)?;
-    Ok(())
+    entry.id = store.save_dictionary_entry(&entry)?;
+    Ok(entry)
 }
 
 fn process(ui: &HistoryWindow, store: Arc<HistoryStore>, settings: Settings, translate: bool) {
@@ -409,12 +531,13 @@ pub fn connect(ui: &HistoryWindow, store: Arc<HistoryStore>, settings: Arc<Mutex
                 match save_correction(&store, &prefs, &row, &text, ui.get_automatic()) {
                     Ok(suggestion) => {
                         crate::recovery::history_changed(&row, &text);
-                        load(&ui, &store, "Итоговый текст сохранён");
+                        load_page(&ui, &store, "Итоговый текст сохранён", true);
                         if ui.get_selected_record().id == row.id {
                             if let Some(Suggestion { from, to, count }) = suggestion {
                                 ui.set_learn_count(count.min(i32::MAX as usize) as i32);
                                 ui.set_learn_from(from.into());
                                 ui.set_learn_to(to.into());
+                                ui.set_scope_name(scope_label(&row.target_app).into());
                                 ui.set_learn_app(row.target_app);
                             }
                         }
@@ -426,6 +549,18 @@ pub fn connect(ui: &HistoryWindow, store: Arc<HistoryStore>, settings: Arc<Mutex
             }
         }
     });
+    let saved_rule = std::rc::Rc::new(std::cell::Cell::new(None));
+    ui.on_undo_rule({
+        let weak = ui.as_weak();
+        let db = store.clone();
+        let saved = saved_rule.clone();
+        move || {
+            if let Some(ui) = weak.upgrade().filter(|w| !w.get_learned_rule().is_empty()) {
+                ui.set_learned_rule("".into());
+                ui.set_status_message(undo_rule(&db, saved.take()).into());
+            }
+        }
+    });
     ui.on_learn({
         let weak = ui.as_weak();
         let store = store.clone();
@@ -434,6 +569,9 @@ pub fn connect(ui: &HistoryWindow, store: Arc<HistoryStore>, settings: Arc<Mutex
             if let Some(ui) = weak.upgrade() {
                 let row = ui.get_selected_record();
                 let prefs = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if ui.get_learn_from().is_empty() {
+                    return;
+                }
                 match accept_correction(
                     &store,
                     &prefs,
@@ -443,7 +581,9 @@ pub fn connect(ui: &HistoryWindow, store: Arc<HistoryStore>, settings: Arc<Mutex
                     ui.get_learn_to().to_string(),
                     app.to_string(),
                 ) {
-                    Ok(message) => {
+                    Ok((entry, message)) => {
+                        ui.set_learned_rule(learned_label(&entry).into());
+                        saved_rule.set(Some(entry));
                         ui.set_learn_from("".into());
                         ui.set_status_message(message.into());
                     }
@@ -775,6 +915,35 @@ mod tests {
         assert!(accept(&prefs).is_err());
         assert!(store.dictionary_entries()?.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn undo_cannot_delete_a_later_manual_change() -> Result<()> {
+        let store = HistoryStore::open_in_memory()?;
+        let original = remember(
+            &store,
+            "фан база".into(),
+            "Fanbaza".into(),
+            "Code.exe".into(),
+        )?;
+        let mut edited = original.clone();
+        edited.replacement = "FanBaza".into();
+        store.save_dictionary_entry(&edited)?;
+        assert!(store.undo_dictionary_addition(&original).is_err());
+        assert_eq!(store.dictionary_entries()?, vec![edited.clone()]);
+        store.delete_dictionary_entry(edited.id)?;
+        assert!(store.undo_dictionary_addition(&original).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn application_labels_are_separate_from_process_keys() {
+        assert_eq!(scope_label("CODE.EXE"), "VS Code");
+        assert_eq!(scope_label("notepad.exe"), "Блокнот");
+        assert_eq!(scope_label("OfficeApp.exe"), "OfficeApp.exe");
+        for name in ["", "unknown.exe", "default"] {
+            assert!(scope_label(name).is_empty());
+        }
     }
 
     #[test]

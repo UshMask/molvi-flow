@@ -26,24 +26,23 @@ pub async fn deliver(
         copy_for_output(text).await?;
         return Ok(OutputResult::Copied);
     }
-    let ready = crate::clipboard::prepare_injection().await;
-    if !ready || !target.restore_from_own_ui() {
-        // Retain result in the preview/history; clipboard fallback is explicit in the result.
-        copy_for_output(text).await?;
-        return Ok(OutputResult::CopiedFallback(
-            "Окно изменилось или клавиши удерживаются. Результат скопирован.".into(),
-        ));
-    }
+    let can_paste = target.native_handle() != 0
+        && crate::clipboard::prepare_injection().await
+        && target.restore_from_own_ui();
     if keep_clipboard {
         copy_for_output(text).await?;
         // There is no await between the final target check and the OS call.
-        if !target.is_foreground() || !crate::clipboard::modifiers_released_now() {
+        if !can_paste || !target.is_foreground() || !crate::clipboard::modifiers_released_now() {
             return Ok(OutputResult::CopiedFallback(
-                "Окно изменилось или клавиши удерживаются. Результат скопирован.".into(),
+                "Поле изменилось или клавиши удерживаются. Результат скопирован.".into(),
             ));
         }
-        clipboard_paste_result(crate::clipboard::paste_now()?)
+        Ok(clipboard_paste_result(crate::clipboard::paste_now()?))
     } else {
+        anyhow::ensure!(
+            can_paste,
+            "Поле изменилось или клавиши удерживаются. Буфер не изменён."
+        );
         // Some native clients (including Winit) split VK_PACKET surrogate pairs into
         // separate text events and silently discard them. Do not partially insert a
         // result and report success merely because SendInput accepted the events.
@@ -51,10 +50,9 @@ pub async fn deliver(
             if let Some(result) = paste_native_edit(text, target)? {
                 return Ok(result);
             }
-            copy_for_output(text).await?;
-            return Ok(OutputResult::CopiedFallback(
-                "Текст содержит эмодзи или редкие символы. Полный результат скопирован; вставьте его вручную.".into(),
-            ));
+            anyhow::bail!(
+                "В это поле нельзя надёжно вставить эмодзи или редкие символы. Скопируйте текст вручную."
+            );
         }
         unicode_insert(text, target)
     }
@@ -80,15 +78,20 @@ async fn copy_for_output(text: &str) -> anyhow::Result<()> {
     result
 }
 
-fn clipboard_paste_result(sent: u32) -> anyhow::Result<OutputResult> {
+fn clipboard_paste_result(sent: u32) -> OutputResult {
     match sent {
-        4 => Ok(OutputResult::InputSent),
-        0 | 1 => Ok(OutputResult::CopiedFallback(format!(
+        4 => OutputResult::InputSent,
+        0 | 1 => OutputResult::CopiedFallback(format!(
             "Windows отклонила Ctrl+V ({sent}/4 событий). Текст скопирован. Вставьте его вручную."
-        ))),
-        _ => anyhow::bail!(
-            "Windows приняла часть Ctrl+V ({sent}/4 событий). Проверьте поле перед повторной вставкой. Полный текст в буфере."
-        ),
+        )),
+        // V-down may have pasted the entire text. Prevent a blind repeat
+        // even though we cannot count any confirmed UTF-16 units.
+        _ => OutputResult::PartiallyInserted {
+            utf16_units: 0,
+            reason: format!(
+                "Windows приняла часть Ctrl+V ({sent}/4 событий). Проверьте поле. Полный текст в буфере."
+            ),
+        },
     }
 }
 
@@ -104,14 +107,30 @@ mod tests {
     fn rejected_shortcut_keeps_manual_recovery_and_never_replays_a_possible_paste() {
         for sent in 0..=1 {
             assert!(matches!(
-                clipboard_paste_result(sent).unwrap(),
+                clipboard_paste_result(sent),
                 OutputResult::CopiedFallback(_)
             ));
         }
         for sent in 2..=3 {
-            assert!(clipboard_paste_result(sent).is_err());
+            assert!(matches!(
+                clipboard_paste_result(sent),
+                OutputResult::PartiallyInserted { .. }
+            ));
         }
-        assert_eq!(clipboard_paste_result(4).unwrap(), OutputResult::InputSent);
+        assert_eq!(clipboard_paste_result(4), OutputResult::InputSent);
+    }
+
+    #[tokio::test]
+    async fn losing_the_target_does_not_force_copy_in_preserve_mode() {
+        let err = deliver(
+            "Проверка",
+            OutputMode::Paste,
+            false,
+            TargetWindow::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("Буфер не изменён"));
     }
 
     #[tokio::test]
@@ -125,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn surrogate_text_uses_complete_clipboard_fallback() {
+    fn surrogate_text_requires_a_whole_text_transfer() {
         assert!(!requires_clipboard("Русский 中文 ✓\n"));
         assert!(requires_clipboard("Before 🦀 after"));
         assert!(requires_clipboard("𠀀"));
@@ -138,10 +157,12 @@ fn unicode_insert(text: &str, target: TargetWindow) -> anyhow::Result<OutputResu
     let mut written = 0;
     // One Unicode scalar per batch; surrogate pairs cannot be split between target checks.
     for ch in text.chars() {
-        if !target.is_foreground() {
+        if !target.is_foreground() || !crate::clipboard::modifiers_released_now() {
+            anyhow::ensure!(written != 0, "Ввод отменён до вставки. Буфер не изменён.");
             return Ok(OutputResult::PartiallyInserted {
                 utf16_units: written,
-                reason: "Фокус изменился во время вставки; остаток доступен в истории.".into(),
+                reason: "Вставка прервана. Проверьте поле и скопируйте недостающий фрагмент."
+                    .into(),
             });
         }
         let mut utf16 = [0u16; 2];
@@ -252,9 +273,24 @@ fn paste_native_edit(text: &str, target: TargetWindow) -> anyhow::Result<Option<
             &mut result,
         );
         if delivered == 0 {
-            return Ok(Some(OutputResult::CopiedFallback("Приложение не подтвердило обработку вставки. Текст оставлен в буфере; автоматическое восстановление отменено.".into())));
+            // The recipient may still process WM_PASTE. Restoring now
+            // could insert the user's previous clipboard into that field.
+            return Ok(Some(OutputResult::PartiallyInserted {
+                utf16_units: 0,
+                reason:
+                    "Приложение не подтвердило вставку. Проверьте поле. Текст оставлен в буфере."
+                        .into(),
+            }));
         }
-        backup.restore(sequence)?;
+        if backup.restore(sequence).is_err() {
+            // WM_PASTE has already run: the recovery UI must not replay it.
+            return Ok(Some(OutputResult::PartiallyInserted {
+                utf16_units: 0,
+                reason:
+                    "Команда вставки отправлена, но восстановить буфер не удалось. Проверьте поле."
+                        .into(),
+            }));
+        }
         Ok(Some(OutputResult::InputSent))
     }
 }

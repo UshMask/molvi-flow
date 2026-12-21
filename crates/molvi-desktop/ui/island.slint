@@ -1,3 +1,4 @@
+import { StyleButton, StyleIcon, StyleIcons } from "style-icons.slint";
 import { SettingsColors } from "settings-controls.slint";
 import { VoiceEdge } from "voice-feedback.slint";
 
@@ -56,6 +57,7 @@ component IslandKey inherits IslandTouch {
     in property <bool> active;
     in property <bool> inverted;
     in property <bool> cancel;
+    in property <string> badge;
     in property <image> icon;
     in property <string> label;
     // The parent passes the centre explicitly to avoid layout rounding drift.
@@ -75,7 +77,15 @@ component IslandKey inherits IslandTouch {
         background: root.cancel ? (root.has-hover ? #455462 : #303946)
             : root.active ? (root.light ? SettingsColors.mic.brighter(12%) : SettingsColors.active)
             : root.has-hover ? (root.light ? #00000014 : #ffffff1a) : transparent;
-        Image {
+        if root.badge != "" : Text {
+            text: root.badge;
+            font-size: 11px * root.scale;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: root.active ? (root.light ? SettingsColors.deep : SettingsColors.accent) : root.light ? #2f3f4e : #dce5ee;
+        }
+        if root.badge == "" : Image {
             source: root.icon;
             width: 16px * root.scale;
             height: self.width;
@@ -83,6 +93,44 @@ component IslandKey inherits IslandTouch {
                 : root.light ? #2f3f4e : root.has-hover ? #ffffff : #dce5ee;
             transform-rotation: root.inverted ? 180deg : 0deg;
         }
+    }
+}
+
+// The visor SVGs have 30px shoulders on a 200px axis. Stretching them
+// across a long row eats into the first and last button backgrounds.
+component DockSurface inherits Rectangle {
+    in property <image> shape;
+    in property <color> ink;
+    in property <bool> vertical;
+    in property <float> scale;
+    private property <length> span: root.vertical ? self.height : self.width;
+    private property <length> shape-span: min(span, 200px * scale);
+    private property <length> cap: shape-span * 0.16;
+    // Clip the rendered SVG, not its source. Source clipping rasterizes
+    // at the small destination size in the software renderer.
+    for last in [false, true] : Rectangle {
+        clip: true;
+        width: root.vertical ? parent.width : root.cap;
+        height: root.vertical ? root.cap : parent.height;
+        x: last ? parent.width - self.width : 0px;
+        y: last ? parent.height - self.height : 0px;
+        Image {
+            source: root.shape;
+            image-fit: fill;
+            colorize: root.ink;
+            width: root.vertical ? parent.width : root.shape-span;
+            height: root.vertical ? root.shape-span : parent.height;
+            x: last ? parent.width - self.width : 0px;
+            y: last ? parent.height - self.height : 0px;
+        }
+    }
+    // Overlap the solid ends by one pixel to avoid fractional DPI seams.
+    Rectangle {
+        x: root.vertical ? 0px : root.cap - 1px;
+        y: root.vertical ? root.cap - 1px : 0px;
+        width: parent.width - 2 * self.x;
+        height: parent.height - 2 * self.y;
+        background: root.ink;
     }
 }
 
@@ -100,6 +148,7 @@ export component IslandWindow inherits Window {
     in-out property <bool> override_translation: false;
     in-out property <bool> override_polish: false;
     in-out property <int> plan-revision;
+    in-out property <int> style-request;
     callback refresh_processing(bool);
     in-out property <bool> is_vertical: false;
     in-out property <float> audio_level: 0.0;
@@ -127,9 +176,37 @@ export component IslandWindow inherits Window {
     callback toggle_recording();
     callback cancel_recording();
     callback open_settings();
+    callback open-history();
+    in-out property <bool> history-enabled: true;
+    in-out property <bool> history-open;
+    out property <bool> history-hovered: root.history-enabled && history-key.visible && history-key.has-hover;
+    in-out property <bool> open-on-hover: false;
+    changed history-hovered => {
+        if root.open-on-hover { root.request-history(root.history-hovered, false); }
+    }
+    callback request-history(bool, bool); // show, explicit click
+    public function activate-history() {
+        if root.history-enabled && !root.open-on-hover {
+            root.request-history(true, true);
+        } else {
+            root.open-history();
+        }
+    }
     callback toggle_pin();
     callback toggle_translation();
     callback toggle_ai_polish();
+    callback toggle-style(int);
+    in-out property <[StyleButton]> style-buttons;
+    out property <[StyleIcon]> style-options: StyleIcons.items;
+    in-out property <int> style-slot: 0;
+    in-out property <bool> compact-island: true;
+    in-out property <bool> tools-open: false;
+    private property <bool> compact: root.compact-island && root.style-buttons.length == 0
+        && !root.record-controls && !root.is-processing;
+    private property <bool> tools: root.compact && root.tools-open;
+    changed compact => { if !root.compact { root.tools-open = false; } }
+    changed dock-hidden => { if root.dock-hidden { root.tools-open = false; } }
+    private property <length> shift: root.record-controls || root.is-processing || root.compact ? 0px : (max(0,root.style-buttons.length - 1) - 1) * 16px * root.u;
     callback start_drag(float, float);
     callback expand_dock();
 
@@ -151,16 +228,16 @@ export component IslandWindow inherits Window {
     private property <color> c_edge: root.ui_light ? #A9BCCB : SettingsColors.mic.with-alpha(80%);
 
     private property <length> outer: (root.capsule_length / 2 - 22px * root.u);
-    private property <length> inner: root.is_processing ? 66px * root.u
+    private property <length> inner: !root.record-controls && !root.is-processing ? 33px * root.u : root.is_processing ? 66px * root.u
         : root.record_controls && root.can-fold ? root.outer * 2 / 3 : root.outer / 2;
     private property <length> clock-offset: root.can-fold ? -root.outer / 3 : root.inner;
 
     // Voica dimensions: 38px height (or width when vertical). The docked tab is
     // 14x64 so that a few pixels always stick out of the screen edge.
-    animate width { duration: root.motion ? (root.docked ? (root.dock_hidden ? 250ms : 300ms) : 220ms) : 0ms; easing: cubic-bezier(0.32, 0.05, 0.22, 1.0); }
-    animate height { duration: root.motion ? (root.docked ? (root.dock_hidden ? 250ms : 300ms) : 220ms) : 0ms; easing: cubic-bezier(0.32, 0.05, 0.22, 1.0); }
+    animate width { duration: root.motion ? (root.docked ? (root.dock_hidden ? 150ms : 170ms) : 140ms) : 0ms; easing: cubic-bezier(0.32, 0.05, 0.22, 1.0); }
+    animate height { duration: root.motion ? (root.docked ? (root.dock_hidden ? 150ms : 170ms) : 140ms) : 0ms; easing: cubic-bezier(0.32, 0.05, 0.22, 1.0); }
 
-    private property <length> capsule_length: (root.record_controls ? 236px : (root.is_processing ? 252px : 176px)) * root.u;
+    private property <length> capsule_length: (root.record_controls ? 236px : (root.is_processing ? 252px : root.compact ? 176px : 208px + max(0,root.style-buttons.length - 1) * 32px)) * root.u;
 
     // Extra space for the shoulders leaves the button centres unchanged.
     private property <length> span: root.dock_hidden ? 64px * root.u
@@ -169,8 +246,10 @@ export component IslandWindow inherits Window {
     width: root.eff_vertical ? root.depth : root.span;
     height: root.eff_vertical ? root.span : root.depth;
 
-    private property <float> reveal: root.docked
-        ? clamp(((root.dock_vertical ? root.height : root.width) / root.u - 134px) / 66px, 0, 1) : 1;
+    // Wait until the actual animated window can fit the whole button row.
+    private property <length> remaining: (root.span - (root.eff_vertical ? root.height : root.width)) / root.u;
+    private property <float> reveal: root.dock_hidden ? 0
+        : clamp(1 - (root.remaining - 1px) / (root.docked ? 12px : 8px), 0, 1);
     capsule := Rectangle {
         width: 100%;
         height: 100%;
@@ -184,15 +263,16 @@ export component IslandWindow inherits Window {
         border-width: root.docked ? 0px : max(1px, 0.7px * root.u);
         border-color: root.is_listening ? SettingsColors.mic.with-alpha(60%) : (root.is_processing ? #ac98df96 : root.c_edge);
 
-        if root.docked : Image {
+        if root.docked : DockSurface {
             width: 100%;
             height: 100%;
-            image-fit: fill;
-            source: root.dock_edge == 1 ? @image-url("icons/visor-left.svg")
+            vertical: root.dock_vertical;
+            scale: root.u;
+            shape: root.dock_edge == 1 ? @image-url("icons/visor-left.svg")
                 : root.dock_edge == 2 ? @image-url("icons/visor-right.svg")
                 : root.dock_edge == 3 ? @image-url("icons/visor-top.svg")
                 : @image-url("icons/visor-bottom.svg");
-            colorize: root.ui_light ? SettingsColors.pale : SettingsColors.visor;
+            ink: root.ui_light ? SettingsColors.pale : SettingsColors.visor;
         }
 
         if !root.dock_hidden && (root.is_listening || root.is_processing) : VoiceEdge {
@@ -212,7 +292,7 @@ export component IslandWindow inherits Window {
         // ==============================================================
         // ПРИЛЕПЛЕННЫЙ ВЫСТУП (островок спрятан — торчит только язычок)
         // ==============================================================
-        if root.dock_hidden || root.reveal < 1 : Rectangle {
+        if root.docked && root.reveal < 1 : Rectangle {
             opacity: clamp((120px - (root.dock_vertical ? parent.height : parent.width) / root.u) / 56px, 0, 1);
             width: 100%;
             height: 100%;
@@ -238,7 +318,8 @@ export component IslandWindow inherits Window {
         // ==============================================================
         // ОБЫЧНАЯ КАПСУЛА (островок или раскрытый прилепленный вид)
         // ==============================================================
-        if root.reveal > 0 : Rectangle {
+        Rectangle {
+            visible: root.reveal > 0;
             opacity: root.reveal;
             width: 100%;
             height: 100%;
@@ -251,9 +332,7 @@ export component IslandWindow inherits Window {
                 dismiss-idle => { root.dismiss-idle(); }
             }
 
-            // All controls share one axis. Opposite slots use the same distance
-            // from the actual window centre, including during size transitions.
-            IslandKey {
+            if !root.tools : IslandKey {
                 drag(dx, dy) => { root.start-drag(dx, dy); }
                 dismiss-idle => { root.dismiss-idle(); }
                 cx: parent.width / 2; cy: parent.height / 2;
@@ -265,11 +344,25 @@ export component IslandWindow inherits Window {
                 label: "Настройки";
                 activate => { root.open_settings(); }
             }
+            history-key := IslandKey {
+                visible: !root.record-controls && !root.is-processing && !root.dock-hidden && !root.tools;
+                drag(dx, dy) => { root.start-drag(dx, dy); }
+                dismiss-idle => { root.dismiss-idle(); }
+                cx: parent.width / 2; cy: parent.height / 2;
+                offset: root.compact ? -root.inner : -root.outer + 32px * root.u;
+                vertical: root.eff-vertical;
+                scale: root.u;
+                light: root.ui-light;
+                icon: @image-url("icons/tabler/history.svg");
+                active: root.history-open;
+                label: root.history-enabled && !root.open-on-hover ? "Последние диктовки" : "История диктовок";
+                activate => { root.activate-history(); }
+            }
             IslandKey {
                 drag(dx, dy) => { root.start-drag(dx, dy); }
                 dismiss-idle => { root.dismiss-idle(); }
                 cx: parent.width / 2; cy: parent.height / 2;
-                offset: -root.inner;
+                offset: root.compact ? root.inner : -root.inner - root.shift;
                 vertical: root.eff_vertical;
                 scale: root.u;
                 light: root.ui_light;
@@ -281,19 +374,32 @@ export component IslandWindow inherits Window {
             if !root.is_processing : DictationButton {
                 width: 32px * root.u;
                 height: self.width;
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
+                x: (parent.width - self.width) / 2 - (root.eff-vertical ? 0px : root.shift);
+                y: (parent.height - self.height) / 2 - (root.eff-vertical ? root.shift : 0px);
                 scale: root.u;
                 confirming: root.record_controls;
                 drag(dx, dy) => { root.start-drag(dx, dy); }
                 dismiss-idle => { root.dismiss-idle(); }
                 activate => { root.toggle_recording(); }
             }
-            if !root.record_controls && !root.is_processing : IslandKey {
+            if root.compact : IslandKey {
                 drag(dx, dy) => { root.start-drag(dx, dy); }
                 dismiss-idle => { root.dismiss-idle(); }
                 cx: parent.width / 2; cy: parent.height / 2;
-                offset: root.inner;
+                offset: root.outer;
+                vertical: root.eff-vertical;
+                scale: root.u;
+                light: root.ui-light;
+                icon: root.tools ? @image-url("icons/tabler/chevron-left.svg") : @image-url("icons/tabler/dots.svg");
+                active: !root.tools && (root.is-translation-active || root.is-ai-polish-active);
+                label: root.tools ? "Назад" : "Перевод и улучшение текста";
+                activate => { root.tools-open = !root.tools-open; }
+            }
+            if (!root.compact || root.tools) && !root.record_controls && !root.is_processing : IslandKey {
+                drag(dx, dy) => { root.start-drag(dx, dy); }
+                dismiss-idle => { root.dismiss-idle(); }
+                cx: parent.width / 2; cy: parent.height / 2;
+                offset: root.tools ? -root.outer : root.inner - root.shift;
                 vertical: root.eff_vertical;
                 scale: root.u;
                 light: root.ui_light;
@@ -302,11 +408,11 @@ export component IslandWindow inherits Window {
                 label: "Перевод";
                 activate => { root.toggle_translation(); }
             }
-            if !root.record_controls && !root.is_processing : IslandKey {
+            if (!root.compact || root.tools) && root.style-buttons.length == 0 && !root.record_controls && !root.is_processing : IslandKey {
                 drag(dx, dy) => { root.start-drag(dx, dy); }
                 dismiss-idle => { root.dismiss-idle(); }
                 cx: parent.width / 2; cy: parent.height / 2;
-                offset: root.outer;
+                offset: root.tools ? -root.inner : root.outer;
                 vertical: root.eff_vertical;
                 scale: root.u;
                 light: root.ui_light;
@@ -314,6 +420,21 @@ export component IslandWindow inherits Window {
                 active: root.is_ai_polish_active;
                 label: "Улучшение текста";
                 activate => { root.toggle_ai_polish(); }
+            }
+            for button[i] in root.style-buttons : IslandKey {
+                visible: !root.record-controls && !root.is-processing;
+                drag(dx, dy) => { root.start-drag(dx, dy); }
+                dismiss-idle => { root.dismiss-idle(); }
+                cx: parent.width / 2; cy: parent.height / 2;
+                offset: (66px + i * 32px) * root.u - root.shift;
+                vertical: root.eff_vertical;
+                scale: root.u;
+                light: root.ui_light;
+                badge: button.icon.key == "" ? button.badge : "";
+                icon: button.icon.glyph;
+                active: root.is_ai_polish_active && root.style-slot == i;
+                label: button.name;
+                activate => { root.toggle-style(i); }
             }
             if root.record_controls || root.is_processing : IslandKey {
                 drag(dx, dy) => { root.start-drag(dx, dy); }
@@ -367,7 +488,7 @@ export component IslandWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     background: root.ui_light ? SettingsColors.deep : SettingsColors.accent;
                     border-radius: self.width / 2;
-                    animate height { duration: root.motion ? 90ms : 0ms; }
+                    animate height { duration: root.motion ? 50ms : 0ms; }
                 }
             }
             if root.is_processing && (!root.eff_vertical || !root.can-fold) : Text {

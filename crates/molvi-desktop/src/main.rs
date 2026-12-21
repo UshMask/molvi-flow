@@ -26,8 +26,10 @@ mod live_preview;
 mod microphone_test;
 mod model_controls;
 mod processing_setup;
+mod quick_history;
 mod recording;
 mod speech;
+mod styles;
 mod text_models;
 mod window_context;
 use molvi_core::capture::CaptureService;
@@ -139,6 +141,11 @@ async fn main() -> Result<()> {
         );
         settings.run()?;
         return Ok(());
+    }
+
+    #[cfg(all(windows, debug_assertions))]
+    if args.iter().any(|a| a == "--quick-history-check") {
+        return quick_history::native_check();
     }
 
     if args.iter().any(|a| a == "--dictation-overlay-demo") {
@@ -474,6 +481,7 @@ async fn main() -> Result<()> {
         // Apply every typed setting to the Slint properties (single mapping table).
         apply_settings_to_ui(&settings_window, &startup_settings);
         updates::connect(&settings_window, settings_state.clone(), sessions.clone());
+        styles::connect(&settings_window);
         text_models::connect(&settings_window, settings_state.clone());
 
         // Wake Word models status (probed from disk, independent of the settings load).
@@ -522,6 +530,14 @@ async fn main() -> Result<()> {
                     return;
                 }
                 let mut settings = settings_state.lock().unwrap().clone();
+                match styles::read(&sw) {
+                    Ok(styles) => settings.dictation_styles = styles,
+                    Err(message) => {
+                        sw.invoke_navigate(3);
+                        sw.set_settings_status(message.into());
+                        return;
+                    }
+                }
                 if let Err(e) = text_models::read_translation(&sw, &mut settings) {
                     sw.set_translate_options(true);
                     sw.invoke_navigate(2);
@@ -703,6 +719,7 @@ async fn main() -> Result<()> {
                 settings.show_island = sw.get_show_island();
                 settings.pin_island = sw.get_pin_island();
                 settings.collapse_island = sw.get_collapse_island();
+                settings.compact_island = sw.get_compact_island();
                 settings.island_theme = if sw.get_theme_index() == 1 { 2 } else { 1 };
                 settings.island_scale = sw.get_island_scale().clamp(75, 200) as u16;
                 settings.island_opacity = sw.get_island_opacity().clamp(0, 70) as u8;
@@ -713,6 +730,7 @@ async fn main() -> Result<()> {
                 settings.hud_enabled = sw.get_hud_enabled();
                 settings.protect_code = sw.get_protect_code();
                 settings.history_enabled = sw.get_history_enabled();
+                settings.history_hover = sw.get_history_hover();
                 settings.retention_days = retention_days;
                 settings.use_system_proxy = sw.get_use_system_proxy();
                 settings.validate();
@@ -962,9 +980,14 @@ async fn main() -> Result<()> {
                         Some(entered_key.clone()).filter(|k| !k.trim().is_empty()),
                     ) {
                         Ok(client) => {
+                            let example = match settings.translation_source.as_str() {
+                                "ru" => "Доброе утро!",
+                                "auto" if settings.translation_target == "en" => "Доброе утро!",
+                                _ => "Good morning!",
+                            };
                             client
                                 .edit_selection(
-                                    "Hello",
+                                    example,
                                     &coordinator::translation_instruction(&settings),
                                 )
                                 .await
@@ -1022,18 +1045,58 @@ async fn main() -> Result<()> {
         Arc::new(move || {
             if let Some(hw) = history_weak.upgrade() {
                 hw.set_history_enabled(state.lock().unwrap().history_enabled);
-                if !hw.get_editing() && !hw.get_processing() {
+                if !hw.get_locked() {
                     hw.set_status_message("".into());
                     history::refresh(&hw, &store);
                 }
+                #[cfg(target_os = "windows")]
+                let opening = !hw.window().is_visible();
+                hw.window().set_minimized(false);
                 let _ = hw.show();
-                slint::Timer::single_shot(std::time::Duration::from_millis(120), move || {
-                    #[cfg(target_os = "windows")]
-                    center_window_on_active_monitor_keep_size(HISTORY_TITLE);
-                });
+                hw.invoke_focus_search();
+                #[cfg(target_os = "windows")]
+                {
+                    bring_window_forward(HISTORY_TITLE);
+                    if opening {
+                        let weak = hw.as_weak();
+                        slint::Timer::single_shot(
+                            std::time::Duration::from_millis(120),
+                            move || {
+                                if weak.upgrade().is_some_and(|ui| {
+                                    ui.window().is_visible() && !ui.window().is_minimized()
+                                }) {
+                                    center_window_on_active_monitor_keep_size(HISTORY_TITLE);
+                                }
+                            },
+                        );
+                    }
+                }
             }
         })
     };
+
+    let quick_panel = quick_history::connect(
+        &window,
+        history_store.clone(),
+        open_history.clone(),
+        settings_state.clone(),
+        preview_window.as_weak(),
+    )?;
+
+    quick_panel.on_edit_record({
+        let panel = quick_panel.as_weak();
+        let history = history_weak.clone();
+        let store = history_store.clone();
+        move |id, text| {
+            let (Some(panel), Some(hw)) = (panel.upgrade(), history.upgrade()) else {
+                return;
+            };
+            match history::prepare_quick_edit(&hw, &store, &id, &text) {
+                Ok(()) => panel.invoke_open_full(),
+                Err(error) => panel.set_problem(error.to_string().into()),
+            }
+        }
+    });
 
     let open_settings = {
         let settings_weak = settings_weak.clone();
@@ -1048,7 +1111,7 @@ async fn main() -> Result<()> {
                 sw.window().set_minimized(false);
                 let _ = sw.show();
                 #[cfg(target_os = "windows")]
-                bring_settings_forward();
+                bring_window_forward(SETTINGS_TITLE);
                 let visible_settings = settings_weak.clone();
                 slint::Timer::single_shot(std::time::Duration::from_millis(120), move || {
                     #[cfg(target_os = "windows")]
@@ -1058,7 +1121,7 @@ async fn main() -> Result<()> {
                     {
                         center_window_on_active_monitor_keep_size(SETTINGS_TITLE);
                         ui.window().set_minimized(false);
-                        bring_settings_forward();
+                        bring_window_forward(SETTINGS_TITLE);
                     }
                 });
             }
@@ -1411,7 +1474,7 @@ async fn main() -> Result<()> {
         }
     });
 
-    // 10. UI Update Timer (30 FPS) for Audio Wave & Duration
+    // 10. Settings, wizard and elapsed recording time
     let ui_timer = slint::Timer::default();
     ui_timer.start(
         slint::TimerMode::Repeated,
@@ -1422,7 +1485,9 @@ async fn main() -> Result<()> {
             let settings_meter = settings_weak.clone();
             let level_state = level_state.clone();
             let mic_test = mic_test.clone();
+            #[cfg(not(target_os = "windows"))]
             let preview = preview_weak.clone();
+            let mut last_second = None;
             let recording_start_time = Arc::clone(&recording_start_time);
 
             move || {
@@ -1436,16 +1501,20 @@ async fn main() -> Result<()> {
 
                 if let Some(w) = window_weak.upgrade() {
                     if w.get_is_listening() {
-                        // Voica non-linear audio bar scale: sqrt(linear_peak) * 1.3
+                        #[cfg(not(target_os = "windows"))]
                         w.set_audio_level(scaled);
 
                         if let Some(start) = *recording_start_time.lock().unwrap() {
                             let elapsed = start.elapsed().as_secs();
-                            let mins = elapsed / 60;
-                            let secs = elapsed % 60;
-                            w.set_duration_text(format!("{:02}:{:02}", mins, secs).into());
+                            if last_second != Some((start, elapsed)) {
+                                last_second = Some((start, elapsed));
+                                w.set_duration_text(
+                                    format!("{:02}:{:02}", elapsed / 60, elapsed % 60).into(),
+                                );
+                            }
                         }
                     }
+                    #[cfg(not(target_os = "windows"))]
                     if let Some(p) = preview.upgrade() {
                         island::sync_preview_level(&w, &p);
                     }
@@ -1552,15 +1621,25 @@ async fn main() -> Result<()> {
         let window_weak = window_weak.clone();
         let island_controller = Rc::clone(&island_controller);
         let settings = settings_state.clone();
+        let preview = preview_weak.clone();
+        let level = level_state.clone();
         timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(16),
             move || {
                 if let Some(w) = window_weak.upgrade() {
                     island::set_visible(&w, settings.lock().unwrap().show_island);
+                    if w.get_is_listening() {
+                        w.set_audio_level(microphone_test::display_level(level.get()));
+                    }
+                    if let Some(p) = preview.upgrade() {
+                        island::sync_preview_level(&w, &p);
+                    }
                 }
                 island_controller.borrow_mut().tick(&window_weak, &store);
-                position_preview_above_island(PREVIEW_TITLE, ISLAND_TITLE);
+                if preview.upgrade().is_some_and(|p| p.window().is_visible()) {
+                    position_preview_above_island(PREVIEW_TITLE, ISLAND_TITLE);
+                }
             },
         );
         timer
@@ -1636,6 +1715,7 @@ fn apply_settings_to_ui(ui: &SettingsWindow, settings: &Settings) {
     ui.set_remove_fillers(settings.remove_fillers);
     ui.set_fix_quotes(settings.fix_quotes);
     ui.set_ai_prompt(settings.ai_prompt.clone().into());
+    styles::load(ui, settings);
     ui.set_selected_text_hotkey(settings.selected_text_hotkey.clone().into());
     ui.set_vocabulary_text(settings.vocabulary_text.clone().into());
     ui.set_fix_terms_by_rules(settings.fix_terms_by_rules);
@@ -1657,6 +1737,7 @@ fn apply_settings_to_ui(ui: &SettingsWindow, settings: &Settings) {
     ui.set_show_island(settings.show_island);
     ui.set_pin_island(settings.pin_island);
     ui.set_collapse_island(settings.collapse_island);
+    ui.set_compact_island(settings.compact_island);
     ui.set_theme_index(i32::from(island::island_is_light(settings.island_theme)));
     ui.set_island_scale(i32::from(settings.island_scale));
     ui.set_island_opacity(i32::from(settings.island_opacity));
@@ -1667,6 +1748,7 @@ fn apply_settings_to_ui(ui: &SettingsWindow, settings: &Settings) {
     ui.set_hud_enabled(settings.hud_enabled);
     ui.set_protect_code(settings.protect_code);
     ui.set_history_enabled(settings.history_enabled);
+    ui.set_history_hover(settings.history_hover);
     ui.set_retention_days(settings.retention_days.to_string().into());
     ui.set_use_system_proxy(settings.use_system_proxy);
 }
@@ -1902,9 +1984,9 @@ fn position_preview_above_island(preview_title: &str, island_title: &str) {
 }
 
 #[cfg(target_os = "windows")]
-fn bring_settings_forward() {
+fn bring_window_forward(title: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    let hwnd = find_hwnd_by_title(SETTINGS_TITLE);
+    let hwnd = find_hwnd_by_title(title);
     if !hwnd.is_null() {
         unsafe {
             if IsIconic(hwnd) != 0 {
@@ -1916,7 +1998,7 @@ fn bring_settings_forward() {
                 && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0
             {
                 // A click on the non-activating island may leave keyboard focus
-                // with the editor. Raise Settings without taking focus, then
+                // with the editor. Raise the window without taking focus, then
                 // immediately return it to the ordinary window band.
                 let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
                 if SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags) != 0 {

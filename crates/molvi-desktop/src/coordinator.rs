@@ -10,6 +10,31 @@ use std::sync::Arc;
 
 mod commands;
 
+/// Shared by the real Rules stage and the local, text-only dictionary check.
+pub(crate) fn apply_text_rules(input: &str, settings: &Settings, vocabulary: &str) -> String {
+    let transform = |text: &str| {
+        TextRules::apply_full(
+            text,
+            TextRuleOptions {
+                clean_fillers: settings.remove_fillers,
+                fix_terms: settings.fix_terms_by_rules,
+                balance_quotes: settings.fix_quotes,
+            },
+            vocabulary,
+        )
+    };
+    let cleaned = if settings.protect_code {
+        molvi_core::code_protection::map_prose(input, transform)
+    } else {
+        transform(input)
+    };
+    if settings.smart_formatting {
+        TextRules::smart_format(&cleaned)
+    } else {
+        cleaned
+    }
+}
+
 pub enum Vocabulary<'a> {
     Fixed(String),
     ForApplication(&'a molvi_core::HistoryStore, &'a str),
@@ -117,7 +142,7 @@ pub fn home_location(
     {
         "Текст обрабатывается онлайн"
     } else {
-        "На компьютере"
+        "Диктовка на ПК"
     })
 }
 
@@ -230,6 +255,7 @@ impl std::fmt::Display for ProcessingFailure {
 
 #[derive(Debug)]
 pub struct Transcript {
+    pub polished: bool,
     pub fallback: Option<ProcessingFailure>,
     pub windows_command: Option<crate::windows_commands::Launch>,
     pub stt_provider: String,
@@ -395,6 +421,11 @@ pub fn translation_client_with_key(
             })?
     };
     let mut network = molvi_core::NetConfig::chat();
+    // A local server can load the model on the first request after idle.
+    // Avoid sending a duplicate translation during that cold start.
+    if settings.translation_backend.is_local() {
+        network.timeout = std::time::Duration::from_secs(60);
+    }
     if settings.translation_backend.is_local() || !settings.use_system_proxy {
         network.proxy = molvi_core::ProxyMode::Direct;
     }
@@ -439,6 +470,24 @@ pub async fn process<'a>(
     dictionary: impl Into<Vocabulary<'a>>,
     context: molvi_core::context::WindowContext,
 ) -> Result<Transcript> {
+    process_with_context(ticket, samples, mode, guidance, local, dictionary, |_| {
+        std::future::ready(context)
+    })
+    .await
+}
+
+pub(crate) async fn process_with_context<
+    'a,
+    F: std::future::Future<Output = molvi_core::context::WindowContext>,
+>(
+    ticket: &SessionTicket,
+    samples: Vec<f32>,
+    mode: &str,
+    guidance: &str,
+    local: Arc<Option<LocalEngine>>,
+    dictionary: impl Into<Vocabulary<'a>>,
+    context: impl FnOnce(bool) -> F,
+) -> Result<Transcript> {
     tokio::select! {
         biased;
         _ = ticket.cancelled() => Err(anyhow!("Операция отменена")),
@@ -446,14 +495,14 @@ pub async fn process<'a>(
     }
 }
 
-async fn process_inner(
+async fn process_inner<F: std::future::Future<Output = molvi_core::context::WindowContext>>(
     ticket: &SessionTicket,
     samples: Vec<f32>,
     mode: &str,
     guidance: &str,
     local: Arc<Option<LocalEngine>>,
     dictionary: Vocabulary<'_>,
-    context: molvi_core::context::WindowContext,
+    context: impl FnOnce(bool) -> F,
 ) -> Result<Transcript> {
     if !molvi_core::audio::has_audio_signal(&samples) {
         return Err(NoSpeech.into());
@@ -504,7 +553,7 @@ async fn process_inner(
             } else {
                 prefs.vocabulary_text.clear();
             }
-            local_transcribe(selected_local, samples, &prefs).await?
+            transcribe_timed(selected_local, samples, &prefs, Some(ticket)).await?
         }
         EngineChoice::Cloud => {
             if !settings.live_preview {
@@ -547,6 +596,7 @@ async fn process_inner(
             "Операция отменена"
         );
         return Ok(Transcript {
+            polished: false,
             fallback: None,
             windows_command: Some(command),
             raw: String::new(),
@@ -578,6 +628,10 @@ async fn process_inner(
             stages.retain(|stage| *stage != Stage::Polish);
             tracing::warn!("Optional legacy polish is unavailable; keeping local text rules");
         }
+        // The helper has been collecting since capture started. Only wait
+        // after STT, once we know which transformations actually need it.
+        let context =
+            context(mode == "AI" || stages.iter().any(|stage| *stage != Stage::Rules)).await;
         let dictionary = if (stages.contains(&Stage::Rules) && settings.fix_terms_by_rules)
             || (stages.contains(&Stage::Polish) && settings.pass_vocab_to_llm)
         {
@@ -639,6 +693,7 @@ async fn process_inner(
                 },
             );
         }
+        let polished = stages.contains(&Stage::Polish);
         for stage in stages {
             let state = match stage {
                 Stage::Rules => None,
@@ -673,6 +728,7 @@ async fn process_inner(
         }
         anyhow::ensure!(!text.trim().is_empty(), "Нет текста для вставки");
         Ok(Transcript {
+            polished,
             fallback: None,
             windows_command: None,
             raw,
@@ -706,6 +762,7 @@ async fn retain_recognition(
             // Skip all remaining stages. Never retry STT or send the text to a
             // different provider. The caller still checks the session before output.
             Ok(Transcript {
+                polished: false,
                 fallback: Some(failure),
                 windows_command: None,
                 stt_provider: retained.stt_provider,
@@ -724,6 +781,15 @@ pub(crate) async fn local_transcribe(
     samples: Vec<f32>,
     settings: &Settings,
 ) -> Result<String> {
+    transcribe_timed(local, samples, settings, None).await
+}
+
+async fn transcribe_timed(
+    local: Option<LocalEngine>,
+    samples: Vec<f32>,
+    settings: &Settings,
+    ticket: Option<&SessionTicket>,
+) -> Result<String> {
     let ctc = settings.ctc_beam
         && matches!(
             settings.local_asr_model,
@@ -738,7 +804,11 @@ pub(crate) async fn local_transcribe(
             String::new()
         }
     });
+    let waiting = std::time::Instant::now();
     let permit = INFERENCE.acquire().await?;
+    if let Some(ticket) = ticket {
+        ticket.model_acquired(waiting.elapsed());
+    }
     let device = settings.local_device;
     let language = settings.local_asr_language.clone();
     tokio::task::spawn_blocking(move || {
@@ -810,29 +880,11 @@ impl molvi_core::modules::TextModule for ProcessingModule {
     ) -> molvi_core::pipeline::BoxFuture<'a, Result<String>> {
         Box::pin(async move {
             let result = match self.stage {
-                Stage::Rules => {
-                    let transform = |text: &str| {
-                        TextRules::apply_full(
-                            text,
-                            TextRuleOptions {
-                                clean_fillers: self.settings.remove_fillers,
-                                fix_terms: self.settings.fix_terms_by_rules,
-                                balance_quotes: self.settings.fix_quotes,
-                            },
-                            &self.settings.vocabulary_text,
-                        )
-                    };
-                    let cleaned = if self.settings.protect_code {
-                        molvi_core::code_protection::map_prose(input, transform)
-                    } else {
-                        transform(input)
-                    };
-                    Ok(if self.settings.smart_formatting {
-                        TextRules::smart_format(&cleaned)
-                    } else {
-                        cleaned
-                    })
-                }
+                Stage::Rules => Ok(apply_text_rules(
+                    input,
+                    &self.settings,
+                    &self.settings.vocabulary_text,
+                )),
                 Stage::Polish => {
                     let prompt = format!("{}\n{}", self.settings.ai_prompt, self.guidance);
                     self.client
@@ -952,7 +1004,7 @@ mod tests {
         };
         assert_eq!(
             home_location(&settings, None, "RAW").unwrap(),
-            "На компьютере"
+            "Диктовка на ПК"
         );
         assert_eq!(
             home_location(&settings, None, "POLISH_ONLY").unwrap(),
@@ -966,7 +1018,7 @@ mod tests {
         settings.stt_url = "http://127.0.0.1:8080/v1".into();
         assert_eq!(
             home_location(&settings, None, "RAW").unwrap(),
-            "На компьютере"
+            "Диктовка на ПК"
         );
     }
 

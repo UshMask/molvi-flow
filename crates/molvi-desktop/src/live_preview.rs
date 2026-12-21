@@ -20,6 +20,33 @@ const MIN_NEW_SAMPLES: usize = 5_600; // 350 ms at 16 kHz.
 const DRAFT_STEP: Duration = Duration::from_millis(400);
 const RETRY_DELAY: Duration = Duration::from_millis(80);
 
+// Pause only speculative inference. Keep every sample for final recognition.
+// After speech, finish one revision with the VAD's 320 ms of right padding.
+// Low but nonzero input gets a periodic probe so faint voices cannot stall.
+#[derive(Default)]
+struct DraftActivity {
+    scanned: usize,
+    last_signal: usize,
+    last_nonzero: usize,
+}
+impl DraftActivity {
+    fn needs_update(&mut self, audio: &VecDeque<f32>, count: usize, published: usize) -> bool {
+        for (i, &v) in audio.range(self.scanned..count).enumerate() {
+            if v != 0.0 {
+                self.last_nonzero = self.scanned + i + 1;
+                if v.abs() > 16.0 / 32768.0 {
+                    self.last_signal = self.last_nonzero;
+                }
+            }
+        }
+        self.scanned = count;
+        published == 0
+            || (self.last_signal != 0 && published < self.last_signal + 5120)
+            || (self.last_nonzero > published
+                && (count == DRAFT_WINDOW || count - published >= 16000))
+    }
+}
+
 /// Only preload an installed local model. No recording, provider calls,
 /// credential lookup or downloads. The coordinator never queues speculative
 /// work when final recognition is using the model.
@@ -41,6 +68,67 @@ fn draft_schedule(empty_attempts: usize, published: bool) -> (Duration, usize) {
         _ => return (DRAFT_STEP, MIN_NEW_SAMPLES),
     };
     (Duration::from_millis(ms), (ms * 16) as usize)
+}
+
+// Accelerate cheap revisions only. Keep the existing backoff for slow
+// devices, silence and the first probe in each new window.
+fn next_update(step: Duration, elapsed: Duration, has_text: bool) -> Duration {
+    let normal = step.saturating_sub(elapsed).max(elapsed / 2);
+    if has_text {
+        let fast = Duration::from_millis(220)
+            .saturating_sub(elapsed)
+            .max(elapsed);
+        fast.min(normal)
+    } else {
+        normal
+    }
+}
+
+/// Measure literal text with the overlay font. Lay out forward so appending
+/// a word does not move earlier line breaks. Only retain the last four rows.
+pub(crate) fn preview_lines(
+    prefix: &str,
+    suffix: &str,
+    mut fits: impl FnMut(&str) -> bool,
+) -> Vec<crate::PreviewLine> {
+    let full = format!("{prefix}{suffix}");
+    let mut rows = VecDeque::new();
+    let mut start = full
+        .char_indices()
+        .rev()
+        .nth(600)
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    while start < full.len() {
+        let rest = full[start..].trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        start = full.len() - rest.len();
+        let paragraph = rest.split(['\r', '\n']).next().unwrap();
+        let ends: Vec<_> = paragraph
+            .char_indices()
+            .take(128)
+            .map(|(i, c)| i + c.len_utf8())
+            .collect();
+        let count = ends.partition_point(|&n| fits(&paragraph[..n])).max(1);
+        let mut len = ends[count - 1];
+        if len < paragraph.len() && !paragraph[len..].starts_with(char::is_whitespace) {
+            if let Some(space) = paragraph[..len].rfind(char::is_whitespace) {
+                len = space;
+            }
+        }
+        let line = paragraph[..len].trim_end();
+        let split = prefix.len().saturating_sub(start).min(line.len());
+        if rows.len() == 4 {
+            rows.pop_front();
+        }
+        rows.push_back(crate::PreviewLine {
+            prefix: line[..split].into(),
+            suffix: line[split..].into(),
+        });
+        start += len;
+    }
+    rows.into()
 }
 
 /// Keep only a few screens of text in the overlay. Compare before trimming so
@@ -147,7 +235,9 @@ pub fn start(
     }
     tokio::spawn(async move {
         let mut committed = String::new();
+        let mut activity = DraftActivity::default();
         let mut last_preview_len = 0;
+        let mut quick_update = false;
         let mut previous = String::new();
         let mut empty_attempts = 0;
         // The short prefix was evaluated against the v4 CTC frontend only.
@@ -160,7 +250,7 @@ pub fn start(
             }
             let started = Instant::now();
             let audio = {
-                let buffer = samples.lock().unwrap();
+                let mut buffer = samples.lock().unwrap();
                 let mut count = buffer.len().min(DRAFT_WINDOW);
                 let first = early && empty_attempts == 0 && previous.is_empty();
                 if first && count < 8_000 {
@@ -168,16 +258,34 @@ pub fn start(
                     // window. Leave all samples in the buffer for refinement.
                     count = count.min(FIRST_DRAFT_MS as usize * 16);
                 }
+                let minimum = if quick_update {
+                    3_040 // 190 ms, allowing for capture jitter.
+                } else {
+                    draft_schedule(empty_attempts, !early || !previous.is_empty()).1
+                };
                 if alive.load(Ordering::Acquire)
                     && count != DRAFT_WINDOW
-                    && count.saturating_sub(last_preview_len)
-                        < draft_schedule(empty_attempts, !early || !previous.is_empty()).1
+                    && count.saturating_sub(last_preview_len) < minimum
                 {
                     interval = if first {
                         Duration::from_millis(10)
                     } else {
                         RETRY_DELAY
                     };
+                    continue;
+                }
+                if alive.load(Ordering::Acquire)
+                    && !activity.needs_update(&buffer, count, last_preview_len)
+                {
+                    if count == DRAFT_WINDOW {
+                        // Keep the last settled text and release this silent tail.
+                        buffer.drain(..count);
+                        committed.clone_from(&previous);
+                        last_preview_len = 0;
+                        quick_update = false;
+                        activity = DraftActivity::default();
+                    }
+                    interval = RETRY_DELAY;
                     continue;
                 }
                 buffer.iter().take(count).copied().collect::<Vec<_>>()
@@ -204,7 +312,8 @@ pub fn start(
                         !early || !previous.is_empty() || !text.is_empty(),
                     )
                     .0;
-                    interval = step.saturating_sub(elapsed).max(elapsed / 2);
+                    quick_update = !text.is_empty() && count != DRAFT_WINDOW;
+                    interval = next_update(step, elapsed, quick_update);
                     let draft = if text.is_empty() {
                         committed.clone()
                     } else if committed.is_empty() {
@@ -214,6 +323,7 @@ pub fn start(
                     };
                     if count == DRAFT_WINDOW {
                         samples.lock().unwrap().drain(..count);
+                        activity = DraftActivity::default();
                         committed = draft.clone();
                         last_preview_len = 0;
                     } else {
@@ -273,6 +383,122 @@ mod tests {
         }
         assert_eq!(draft_schedule(3, false), (DRAFT_STEP, MIN_NEW_SAMPLES));
         assert_eq!(draft_schedule(0, true), (DRAFT_STEP, MIN_NEW_SAMPLES));
+    }
+
+    #[test]
+    fn updates_speed_up_after_text_and_back_off_on_slow_inference() {
+        let ms = Duration::from_millis;
+        assert_eq!(next_update(DRAFT_STEP, ms(30), true), ms(190));
+        assert_eq!(next_update(DRAFT_STEP, ms(180), true), ms(180));
+        assert_eq!(next_update(DRAFT_STEP, ms(450), true), ms(225));
+        assert_eq!(next_update(DRAFT_STEP, ms(30), false), ms(370));
+        assert_eq!(next_update(ms(120), ms(30), false), ms(90));
+    }
+
+    #[test]
+    fn pause_waits_for_tail_and_resumes_on_new_speech() {
+        let mut gate = DraftActivity::default();
+        let mut audio = VecDeque::from(vec![0.1; 6000]);
+        assert!(gate.needs_update(&audio, 6000, 0));
+        audio.extend([0.0; 12000]);
+        assert!(gate.needs_update(&audio, 12000, 6000));
+        assert!(!gate.needs_update(&audio, 18000, 12000));
+        audio.extend([0.005; 3200]);
+        assert!(gate.needs_update(&audio, audio.len(), 12000));
+        // Busy inference must not consume the pending update.
+        assert!(gate.needs_update(&audio, audio.len(), 12000));
+    }
+
+    #[test]
+    fn silent_window_skips_repeats_but_faint_audio_is_rechecked() {
+        let mut gate = DraftActivity::default();
+        let mut audio = VecDeque::from(vec![0.0; DRAFT_WINDOW]);
+        assert!(gate.needs_update(&audio, 6000, 0));
+        assert!(!gate.needs_update(&audio, 30000, 6000));
+        audio[31000] = 0.0001;
+        assert!(gate.needs_update(&audio, 32000, 6000));
+        assert!(!gate.needs_update(&audio, DRAFT_WINDOW, 32000));
+    }
+
+    /// Replay one 16 kHz mono PCM16 clip on a virtual capture clock.
+    /// Include actual model time, exclude UI rendering and driver latency.
+    #[cfg(feature = "local-ai")]
+    #[tokio::test]
+    #[ignore = "requires installed GigaAM v4 and MOLVI_TEST_PCM"]
+    async fn compare_draft_cadence() -> anyhow::Result<()> {
+        let pcm = std::fs::read(std::env::var("MOLVI_TEST_PCM")?)?;
+        let audio: Vec<_> = pcm
+            .chunks_exact(2)
+            .take(DRAFT_WINDOW)
+            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0)
+            .collect();
+        let settings = Settings {
+            local_asr_model: LocalAsrModel::GigaAmV4,
+            local_device: molvi_core::settings::LocalDevice::Cpu,
+            ..Default::default()
+        };
+        let engine = Arc::new(Some(
+            LocalEngine::new()?.for_model(settings.local_asr_model),
+        ));
+        let infer = |n| {
+            crate::coordinator::preview_transcribe(engine.clone(), audio[..n].to_vec(), &settings)
+        };
+        let first = FIRST_DRAFT_MS as usize * 16;
+        assert!(audio.len() >= first);
+        assert!(!infer(first).await?.unwrap().trim().is_empty());
+        let buffer = VecDeque::from(audio.clone());
+        let final_text = infer(audio.len()).await?.unwrap();
+        for (adaptive, pause) in [(false, false), (true, false), (true, true)] {
+            let mut gate = DraftActivity::default();
+            let mut published = 0;
+            let mut calls = 0;
+            let mut at = Duration::from_millis(FIRST_DRAFT_MS);
+            let mut previous = String::new();
+            let mut revisions = Vec::new();
+            let mut busy = Duration::ZERO;
+            while at.as_millis() as usize * 16 <= audio.len() {
+                let started = Instant::now();
+                let count = at.as_millis() as usize * 16;
+                if pause && !gate.needs_update(&buffer, count, published) {
+                    at += RETRY_DELAY;
+                    continue;
+                }
+                let text = infer(count).await?.unwrap();
+                published = count;
+                calls += 1;
+                let elapsed = started.elapsed();
+                busy += elapsed;
+                at += elapsed;
+                if !text.trim().is_empty() && previous != text {
+                    revisions.push(at.as_millis());
+                    previous.clone_from(&text);
+                }
+                at += next_update(DRAFT_STEP, elapsed, adaptive && !text.trim().is_empty());
+            }
+            let last_matches_full = previous.trim() == final_text.trim();
+            println!(
+                "adaptive={adaptive} pause={pause} calls={calls} last_matches_full={last_matches_full} busy_ms={} revisions_ms={revisions:?}",
+                busy.as_millis()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn overlay_tracks_the_end_across_windows_and_unbroken_words() {
+        for words in [60, 120, 480, 2000] {
+            let prefix = "пример ".repeat(words);
+            let rows = preview_lines(&prefix, "последнее слово", |s| {
+                s.chars().count() <= 16
+            });
+            assert_eq!(rows.len(), 4);
+            assert_eq!(rows.last().unwrap().suffix, "последнее слово");
+        }
+        let rows = preview_lines("", &format!("{}XYZ", "я".repeat(900)), |s| {
+            s.chars().count() <= 10
+        });
+        assert!(rows.last().unwrap().suffix.ends_with("XYZ"));
+        assert!(preview_lines("", "", |_| true).is_empty());
     }
 
     #[test]

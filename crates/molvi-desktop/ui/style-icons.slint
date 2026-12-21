@@ -1,0 +1,66 @@
+import { SettingsAction, SettingsColors } from "settings-controls.slint";
+
+export struct StyleIcon { key: string, title: string, glyph: image }
+export struct StyleButton { name: string, badge: string, icon: StyleIcon }
+
+// Only the stable key is persisted. Reordering this palette is safe.
+export global StyleIcons {
+    out property <[StyleIcon]> items: [
+        { key: "pencil", title: "Правка", glyph: @image-url("icons/tabler/pencil.svg") },
+        { key: "briefcase", title: "Деловой стиль", glyph: @image-url("icons/tabler/briefcase.svg") },
+        { key: "mail", title: "Письмо", glyph: @image-url("icons/tabler/mail.svg") },
+        { key: "message-circle", title: "Сообщение", glyph: @image-url("icons/tabler/message-circle.svg") },
+        { key: "notes", title: "Заметка", glyph: @image-url("icons/tabler/notes.svg") },
+        { key: "list", title: "Список", glyph: @image-url("icons/tabler/list.svg") },
+        { key: "checklist", title: "Задачи", glyph: @image-url("icons/tabler/checklist.svg") },
+        { key: "align-left", title: "Абзацы", glyph: @image-url("icons/tabler/align-left.svg") },
+        { key: "arrows-minimize", title: "Кратко", glyph: @image-url("icons/tabler/arrows-minimize.svg") },
+        { key: "quote", title: "Цитаты", glyph: @image-url("icons/tabler/quote.svg") },
+        { key: "code", title: "Код", glyph: @image-url("icons/tabler/code.svg") },
+        { key: "terminal", title: "Команды", glyph: @image-url("icons/tabler/terminal.svg") },
+        { key: "bulb", title: "Идеи", glyph: @image-url("icons/tabler/bulb.svg") },
+        { key: "school", title: "Учёба", glyph: @image-url("icons/tabler/school.svg") },
+        { key: "book", title: "Конспект", glyph: @image-url("icons/tabler/book.svg") },
+        { key: "news", title: "Статья", glyph: @image-url("icons/tabler/news.svg") },
+        { key: "users", title: "Встреча", glyph: @image-url("icons/tabler/users.svg") },
+        { key: "calendar", title: "Планы", glyph: @image-url("icons/tabler/calendar.svg") },
+        { key: "heart", title: "Личное", glyph: @image-url("icons/tabler/heart.svg") },
+        { key: "star", title: "Избранное", glyph: @image-url("icons/tabler/star.svg") },
+    ];
+}
+
+export component StylePicker inherits VerticalLayout {
+    in-out property <StyleIcon> choice;
+    private property <StyleIcon> empty-choice;
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 8px;
+        Text { text: root.choice.key == "" ? "Знак на островке" : "На островке · " + root.choice.title; color: SettingsColors.text; }
+        SettingsAction {
+            width: 140px;
+            label: "Свой текст";
+            selected: root.choice.key == "";
+            clicked => { root.choice = root.empty-choice; }
+        }
+        @children
+    }
+    Rectangle {
+        height: ceil(StyleIcons.items.length / 10) * 40px;
+        for option[i] in StyleIcons.items : SettingsAction {
+            x: mod(i, 10) * (parent.width + 4px) / 10;
+            y: floor(i / 10) * 40px;
+            width: (parent.width + 4px) / 10 - 4px;
+            min-width: 24px;
+            height: 36px;
+            accessible-label: option.title;
+            selected: root.choice.key == option.key;
+            clicked => { root.choice = option; }
+            Image {
+                width: 20px;
+                height: 20px;
+                source: option.glyph;
+                colorize: parent.selected ? SettingsColors.accent : SettingsColors.text;
+            }
+        }
+    }
+}

@@ -6,7 +6,7 @@
 
 Sber’s **GigaAM v4** recognises Russian and English on your PC. Once the model is installed, local dictation works offline without an API key or subscription. The Windows interface is in Russian.
 
-**[Download the Windows MSI](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/MolviFlow-0.1.5-windows-x64-setup.msi)** · [Portable ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/MolviFlow-0.1.5-windows-x64.zip) · [MSI SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/MolviFlow-0.1.5-windows-x64-setup.msi.sha256) · [ZIP SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.5/SHA256SUMS.txt)
+**[Download the Windows MSI](https://github.com/UshMask/molvi-flow/releases/download/v0.1.10/MolviFlow-0.1.10-windows-x64-setup.msi)** · [Portable ZIP](https://github.com/UshMask/molvi-flow/releases/download/v0.1.10/MolviFlow-0.1.10-windows-x64.zip) · [MSI SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.10/MolviFlow-0.1.10-windows-x64-setup.msi.sha256) · [ZIP SHA-256](https://github.com/UshMask/molvi-flow/releases/download/v0.1.10/SHA256SUMS.txt)
 
 [Try the demo without microphone access](https://ushmask.github.io/molvi-flow/#demo) · [Windows dictation guide (in Russian)](https://ushmask.github.io/molvi-flow/compare.html) · [Recognition and dictionary checks](docs/ASR-BENCHMARK.md) · [Contributing](CONTRIBUTING.md)
 
@@ -18,9 +18,11 @@ Move the floating controls to a screen edge, hide the draft while speaking, or s
 
 The experimental phone app supports offline Russian notes with GigaAM v3 and microphone streaming to a paired Windows PC. It installs alongside development builds and has its own data.
 
-## What’s new in 0.1.5
+## What’s new in 0.1.10
 
-Drag the island to any screen edge. Hover over the tab to expand it or pin the controls to keep them visible. In **Settings → Application → Appearance**, turn off automatic collapse or select a light or dark theme for all windows.
+Use the clock on the compact island to edit a recent phrase, copy a fragment or compare the original with a styled version. Press **Alt + H** to search history, **Enter** to edit and **Ctrl + Enter** to save. Test a dictionary rule on a sample phrase before using it in an app.
+
+Open **…** for translation and editing. Drag the island to any screen edge. Hover over the tab to expand it or pin the controls to keep them visible. In **Settings → Appearance**, turn off automatic collapse or select a light or dark theme for all windows.
 
 ![Light theme and island settings](docs/media/appearance-light.png)
 
@@ -52,7 +54,7 @@ Correct the last phrase from the home screen and optionally update its history e
 
 Local recognition keeps audio on your computer. Optional cloud recognition sends audio to the selected provider. Cloud translation and editing may send text even with local recognition. Text history defaults to 30 days. Disabling history leaves previous entries intact. The most recent result stays in memory for recovery. See the [data guide in Russian](PRIVACY.md).
 
-This beta has no Windows publisher certificate. Compare `Get-FileHash .\MolviFlow-0.1.5-windows-x64-setup.msi -Algorithm SHA256` with the published checksum. If Windows reports missing MSVCP140 or VCRUNTIME140 files, install [Microsoft Visual C++ x64](https://aka.ms/vc14/vc_redist.x64.exe).
+This beta has no Windows publisher certificate. Compare `Get-FileHash .\MolviFlow-0.1.10-windows-x64-setup.msi -Algorithm SHA256` with the published checksum. If Windows reports missing MSVCP140 or VCRUNTIME140 files, install [Microsoft Visual C++ x64](https://aka.ms/vc14/vc_redist.x64.exe).
 
 The built-in beta channel checks an Ed25519 signature before updating the executable. Use the installer or a fresh ZIP for changes to other components. User settings, history and models are stored separately under `%APPDATA%\Molviflow`.
 

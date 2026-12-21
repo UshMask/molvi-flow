@@ -35,7 +35,7 @@ export component WizardWindow inherits Window {
     in-out property <string> trial_text: "";
     in-out property <string> trial_status: "";
     callback toggle_trial();
-    callback finish_quick_setup(bool); // true if the user explicitly defers installation
+    callback finish_quick_setup(bool, bool); // defer download, open Notepad
     in property <int> model_size_mb;
     in-out property <int> current_step: 0; // Welcome, scenario, microphone, STT, model, AI, preview, finish
     in-out property <bool> advanced_setup: false;
@@ -79,7 +79,7 @@ export component WizardWindow inherits Window {
     in-out property <bool> comp_clipboard: true;
     in-out property <bool> comp_popup_hud: true;
     in-out property <string> trial_reference;
-    in-out property <bool> comp_history: true;
+    in-out property <bool> comp_history <=> root.keep-history;
 
     // Engine settings
     in-out property <bool> use_local_engine: true;
@@ -178,7 +178,7 @@ export component WizardWindow inherits Window {
         keep_history <=> root.keep_history;
         denoise <=> root.denoise;
         history_label: root.history_label;
-        finish_quick_setup(defer_download) => { root.finish_quick_setup(defer_download); }
+        finish_quick_setup(defer_download, notepad) => { root.finish_quick_setup(defer_download, notepad); }
         first_setup: root.first_setup;
         is_testing_mic: root.is_testing_mic;
         leave_microphone() => { root.leave_microphone(); }
@@ -257,7 +257,7 @@ export component WizardWindow inherits Window {
             for preset[i] in [
                 {name: "Диктовка", detail: "Убрать заминки, расставить знаки и вставить текст в активное поле."},
                 {name: "Перевод", detail: "Переводить диктовки и работать с выделенным текстом."},
-                {name: "Программирование", detail: "Сохранять написание кода и запоминать недавний звук компьютера."},
+                {name: "Программирование", detail: "Сохранять написание кода и технических терминов."},
                 {name: "Свой сценарий", detail: "Начать с текущего набора и самостоятельно выбрать функции."}
             ] : SettingsAction {
                 height: 66px; label: ""; selected: root.selected-preset == i;
@@ -274,7 +274,6 @@ export component WizardWindow inherits Window {
                     root.selected-preset = i;
                     if i != 3 {
                         root.comp-mic = true;
-                        root.comp-rewind = i == 2;
                         root.comp-hud-text = i == 1;
                         root.comp-clean-fillers = true;
                         root.comp-punctuation = true;
@@ -283,7 +282,6 @@ export component WizardWindow inherits Window {
                         root.comp-autopaste = true;
                         root.comp-clipboard = true;
                         root.comp-popup-hud = true;
-                        root.comp-history = true;
                     }
                 }
             }
@@ -728,6 +726,7 @@ export component WizardWindow inherits Window {
             Text { text: "Настройки готовы к сохранению"; color: SettingsColors.text; font-size: 22px; }
             Text { text: root.use_local_engine ? "Локальное распознавание · " + root.model_name : "Облачное распознавание"; color: SettingsColors.secondary; }
             Text { text: root.comp_autopaste ? "Вставлять результат в исходное приложение" : "Копировать результат в буфер обмена"; color: SettingsColors.secondary; }
+            Text { text: root.comp-rewind ? "Звук компьютера запоминается в оперативной памяти" : "Захват звука компьютера выключен"; color: root.comp-rewind ? SettingsColors.warning : SettingsColors.secondary; wrap: word-wrap; }
             Text { text: root.comp_history ? "История включена" : "История выключена"; color: SettingsColors.secondary; }
             Text { text: "Проверки, которые вы пропустили, не считаются пройденными. Настройки доступны через меню значка в трее."; color: SettingsColors.secondary; wrap: word-wrap; }
         }

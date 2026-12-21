@@ -67,7 +67,9 @@ impl Action {
     }
 
     fn finish(self, window: &IslandWindow, prompt: &ProcessingSetupWindow, result: Result<()>) {
-        self.set(window, result.is_ok());
+        if result.is_ok() || !matches!(self, Self::Editing) || !window.get_is_ai_polish_active() {
+            self.set(window, result.is_ok());
+        }
         if let Err(error) = result {
             prompt.set_translation(matches!(self, Self::Translation));
             prompt.set_reason(error.to_string().into());
@@ -121,7 +123,7 @@ pub fn connect(
         let state = state.clone();
         let store = store.clone();
         let targets = targets.clone();
-        move || {
+        move |slot: i32| {
             let Some(w) = weak.upgrade() else { return };
             let (active, overridden) = match action {
                 Action::Translation => {
@@ -129,14 +131,21 @@ pub fn connect(
                 }
                 Action::Editing => (w.get_is_ai_polish_active(), w.get_override_polish()),
             };
-            if active {
+            let editing = matches!(action, Action::Editing);
+            if editing {
+                w.set_style_request(w.get_style_request().wrapping_add(1));
+            }
+            let request = w.get_style_request();
+            let switching = editing && slot != w.get_style_slot();
+            if active && !switching {
                 action.set(&w, false);
-                if overridden {
+                if overridden || (editing && slint::Model::row_count(&w.get_style_buttons()) > 0) {
                     return;
                 }
             }
             let revision = w.get_plan_revision();
-            let config = state.lock().unwrap().clone();
+            let mut config = state.lock().unwrap().clone();
+            crate::styles::apply(&mut config, if editing { slot } else { w.get_style_slot() });
             let pid = targets
                 .lock()
                 .unwrap()
@@ -151,22 +160,29 @@ pub fn connect(
                     let (Some(w), Some(prompt)) = (weak.upgrade(), dialog.upgrade()) else {
                         return;
                     };
-                    if w.get_plan_revision() != revision
+                    if (editing && w.get_style_request() != request)
+                        || w.get_plan_revision() != revision
                         || w.get_is_preparing()
                         || w.get_is_listening()
                         || w.get_is_processing()
                     {
                         return;
                     }
-                    if !active || result.is_err() {
+                    if switching && result.is_ok() {
+                        w.set_style_slot(slot);
+                    }
+                    if switching || !active || result.is_err() {
                         action.finish(&w, &prompt, result);
                     }
                 });
             });
         }
     };
-    window.on_toggle_translation(bind(Action::Translation));
-    window.on_toggle_ai_polish(bind(Action::Editing));
+    let translation = bind(Action::Translation);
+    window.on_toggle_translation(move || translation(0));
+    let editing = bind(Action::Editing);
+    window.on_toggle_ai_polish(move || editing(0));
+    window.on_toggle_style(bind(Action::Editing));
 }
 
 #[cfg(test)]
@@ -221,4 +237,17 @@ pub(crate) fn check_prompts() {
         assert_eq!(w.get_is_ai_polish_active(), tab == 3);
         action.set(&w, false);
     }
+    Action::Translation.set(&w, true);
+    Action::Editing.set(&w, true);
+    w.set_style_slot(1);
+    Action::Editing.finish(
+        &w,
+        &dialog,
+        Err(anyhow::anyhow!("Недоступна модель другого стиля")),
+    );
+    assert_eq!(w.get_style_slot(), 1);
+    assert_eq!(recording::island_mode(&w), "BOTH");
+    dialog.invoke_dismiss();
+    w.invoke_toggle_style(1);
+    assert_eq!(recording::island_mode(&w), "TRANSLATE_ONLY");
 }

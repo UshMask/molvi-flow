@@ -129,33 +129,48 @@ impl ApplicationCoordinator {
             "Недостаточно звука для распознавания. Нужен фрагмент длиннее четверти секунды."
         );
         let duration = samples.len() as f32 / molvi_core::TARGET_SAMPLE_RATE as f32;
-        let mut window_context = context.window_snapshot().await;
-        let mut profile_name = "General".to_string();
-        window_context.profile = if ticket.settings.context_app
+        // Validate rules before any provider sees audio. The snapshot itself
+        // is only needed for a prompt or a title-dependent application profile.
+        let rules = if ticket.settings.context_app
             && !molvi_core::context::excluded(&ticket.settings, &context.process_name)
         {
-            let rules = molvi_core::app_profile::parse_rules(&ticket.settings.app_rules)?;
-            let (family, style) = molvi_core::app_profile::resolve(
-                &rules,
-                &context.process_name,
-                (ticket.settings.context_title && ticket.settings.context_title_cloud)
-                    .then_some(window_context.title.as_str()),
-                None,
-            );
-            profile_name = format!("{family:?}");
-            format!("{} {}", family.guidance(), style)
+            Some(molvi_core::app_profile::parse_rules(
+                &ticket.settings.app_rules,
+            )?)
         } else {
-            String::new()
+            None
         };
-        let context_diagnostic = window_context.diagnostic.clone();
-        let transcript = match coordinator::process(
+        let mut profile_name = "General".to_string();
+        let profile = &mut profile_name;
+        let transcript = match coordinator::process_with_context(
             ticket,
             samples,
             mode,
             crate::context::AppCategory::General.prompt_guidance(),
             self.local.clone(),
             coordinator::Vocabulary::ForApplication(&self.history, &context.process_name),
-            window_context,
+            move |prompt| async move {
+                let title = ticket.settings.context_title && ticket.settings.context_title_cloud;
+                let mut snapshot = if prompt || (title && rules.is_some()) {
+                    context.window_snapshot().await
+                } else {
+                    Default::default()
+                };
+                if let Some(rules) = rules {
+                    let (family, style) = molvi_core::app_profile::resolve(
+                        &rules,
+                        &context.process_name,
+                        title.then_some(snapshot.title.as_str()),
+                        None,
+                    );
+                    *profile = format!("{family:?}");
+                    snapshot.profile = format!("{} {}", family.guidance(), style);
+                }
+                if !snapshot.diagnostic.is_empty() {
+                    tracing::info!(diagnostic=%snapshot.diagnostic, "Window context completed");
+                }
+                snapshot
+            },
         )
         .await
         {
@@ -186,6 +201,9 @@ impl ApplicationCoordinator {
         );
         // A button-initiated dictation stays in the app, even if focus changes.
         let output = deliver_to_target(ticket, &transcript.text, target).await;
+        if target.is_some() {
+            ticket.output_finished();
+        }
         let completion = self.finish_output(
             ticket,
             transcript,
@@ -196,9 +214,6 @@ impl ApplicationCoordinator {
             &profile_name,
             trial,
         );
-        if !context_diagnostic.is_empty() {
-            tracing::info!(diagnostic=%context_diagnostic,"Window context completed");
-        }
         Ok(completion)
     }
 
@@ -250,7 +265,10 @@ impl ApplicationCoordinator {
                 success: true,
             },
             Err(error) => Completion {
-                message: format!("Ошибка вставки: {error}\n{}", transcript.text),
+                message: format!(
+                    "Ошибка вставки: {error}\nТекст в разделе «Диктовка». Если поле пустое, повторите вставку через Alt + Shift + V.\n{}",
+                    transcript.text
+                ),
                 success: false,
             },
         };
@@ -276,8 +294,21 @@ impl ApplicationCoordinator {
         } else {
             outcome
         };
+        let style = ticket
+            .style_slot
+            .filter(|_| transcript.polished)
+            .and_then(|i| {
+                ticket
+                    .settings
+                    .dictation_styles
+                    .iter()
+                    .filter(|s| s.pinned)
+                    .nth(i)
+            });
         let metadata = molvi_core::storage::HistoryMetadata {
             local_only: ticket.scenario.as_ref().is_some_and(|s| s.local_only),
+            style_icon: style.map(|s| s.icon.clone()).unwrap_or_default(),
+            style_badge: style.map(|s| s.badge.clone()).unwrap_or_default(),
             stt_provider: transcript.stt_provider,
             llm_provider: transcript.llm_provider,
             profile: profile_name.into(),
@@ -303,6 +334,7 @@ impl ApplicationCoordinator {
         crate::recovery::remember_linked(
             saved.as_ref().ok().copied().flatten(),
             &transcript.text,
+            &transcript.raw,
             outcome,
             match &output {
                 Ok(Some(molvi_core::output::OutputResult::PartiallyInserted { .. })) => {
@@ -371,6 +403,7 @@ impl ApplicationCoordinator {
         crate::recovery::remember_linked(
             saved.as_ref().ok().copied().flatten(),
             &retained.raw,
+            &retained.raw,
             "Обработка не завершена",
             crate::recovery::Delivery::Failed,
             app,
@@ -429,17 +462,23 @@ mod tests {
         let sessions = molvi_core::session::SessionCoordinator::default();
         let ticket = sessions.begin(molvi_core::Settings::default()).unwrap();
         assert!(ticket.transition(SessionState::Stopping));
-        let context = ActiveAppContext::for_process(0);
-        let result = service
-            .complete_audio(
+        let mut context = ActiveAppContext::for_process(0);
+        // Keep a stalled helper alive: silence should never wait for it.
+        let (_tx, rx) = tokio::sync::watch::channel(None);
+        context.snapshot = Some(rx);
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            service.complete_audio(
                 &ticket,
                 vec![0.0; 16000],
                 "RU",
                 &context,
                 Some(TargetWindow::default()),
-            )
-            .await
-            .unwrap();
+            ),
+        )
+        .await
+        .expect("silence waited for the context helper")
+        .unwrap();
         assert!(!result.success);
         assert!(result.message.contains("Речь не обнаружена"));
         assert!(service.history.get_recent(1).unwrap().is_empty());
@@ -481,6 +520,7 @@ mod tests {
             let result = service.finish_output(
                 &ticket,
                 coordinator::Transcript {
+                    polished: false,
                     fallback: Some(stage),
                     windows_command: None,
                     raw: raw.into(),

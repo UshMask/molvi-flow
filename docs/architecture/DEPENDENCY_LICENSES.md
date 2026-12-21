@@ -1,10 +1,10 @@
-# Dependency license inventory — 2026-12-16
+# Dependency license inventory — 2026-12-21
 
 This inventory records upstream declarations. A release still needs a review of its actual binaries, notices, native libraries and [model files](../MODELS.md). See also [third-party notices](../../THIRD_PARTY_NOTICES.md).
 
 ## Rust workspace
 
-[Cargo.lock](../../Cargo.lock) contains 707 packages across all targets, including three workspace crates. All 704 registry archives were checked against their lockfile SHA-256 values and the license fields of their packaged Cargo.toml files. Workspace declarations come from [Cargo.toml](../../Cargo.toml). The table includes build and test dependencies. Use `cargo metadata --locked --format-version 1` to inspect the graph.
+[Cargo.lock](../../Cargo.lock) contains 708 packages across all targets, including three workspace crates. All 705 registry archives were checked against their lockfile SHA-256 values and the license fields of their packaged Cargo.toml files. Workspace declarations come from [Cargo.toml](../../Cargo.toml). The table includes build and test dependencies. Use `cargo metadata --locked --format-version 1` to inspect the graph.
 
 | Package | Version | Declared license |
 |---|---|---|
@@ -307,9 +307,9 @@ This inventory records upstream declarations. A release still needs a review of 
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | mio | 1.2.4 | MIT |
-| molvi-core | 0.1.5 | MIT OR Apache-2.0 |
-| molvi-desktop | 0.1.5 | MIT OR Apache-2.0 |
-| molvi-mobile | 0.1.5 | MIT OR Apache-2.0 |
+| molvi-core | 0.1.10 | MIT OR Apache-2.0 |
+| molvi-desktop | 0.1.10 | MIT OR Apache-2.0 |
+| molvi-mobile | 0.1.10 | MIT OR Apache-2.0 |
 | moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 |
 | muda | 0.19.3 | Apache-2.0 OR MIT |
 | naga | 30.0.1 | MIT OR Apache-2.0 |
@@ -481,6 +481,7 @@ This inventory records upstream declarations. A release still needs a review of 
 | simd-adler32 | 0.3.10 | MIT |
 | simd_cesu8 | 1.2.0 | Apache-2.0 OR MIT |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 |
+| similar | 2.7.0 | Apache-2.0 |
 | simplecss | 0.2.2 | Apache-2.0 OR MIT |
 | siphasher | 1.0.4 | MIT OR Apache-2.0 |
 | skia-bindings | 0.153.3 | MIT |

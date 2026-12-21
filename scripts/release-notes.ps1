@@ -18,7 +18,7 @@ $asset = "$url/releases/download/v$Version/MolviFlow-$Version-windows-x64"
 
 **[Скачать APK $android для Android 8+]($url/releases/download/v$android/MolviFlow-$android-android.apk) · [SHA-256 для Android]($url/releases/download/v$android/SHA256SUMS.txt)** · [Как подключить телефон к ПК]($url/blob/v$Version/android/PC_EXCHANGE.md)
 
-Экспериментальная версия для телефона «Молви Бета». Локальные заметки используют GigaAM v3. APK устанавливается отдельно от отладочного приложения и не переносит его данные. Проверка на физическом телефоне ещё предстоит.
+Экспериментальная версия для телефона «Молви Бета». Локальные заметки используют GigaAM v3. APK устанавливается отдельно от отладочного приложения и не переносит его данные.
 
 ### Изменения в $Version
 

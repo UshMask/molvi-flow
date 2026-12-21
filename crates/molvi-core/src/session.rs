@@ -49,11 +49,19 @@ pub struct Latencies {
     pub ready_ms: Option<u64>,
     pub draft_ms: Option<u64>,
     pub final_ms: Option<u64>,
+    pub stop_ms: Option<u64>,
+    /// Includes model_wait_ms when the local inference lane is in use.
+    pub recognition_ms: Option<u64>,
+    pub model_wait_ms: Option<u64>,
+    pub processing_ms: Option<u64>,
+    /// Until the OS output call returns, not until another app renders the text.
+    pub output_ms: Option<u64>,
 }
 
 struct ActiveSession {
     start: std::time::Instant,
     stopped: Option<std::time::Instant>,
+    phase_start: std::time::Instant,
     timings: Latencies,
     id: u64,
     state: SessionState,
@@ -88,6 +96,7 @@ impl Drop for SelectionLease {
 
 #[derive(Clone)]
 pub struct SessionTicket {
+    pub style_slot: Option<usize>,
     pub id: u64,
     pub settings: Arc<Settings>,
     pub scenario: Option<crate::scenario::Scenario>,
@@ -167,12 +176,14 @@ impl SessionCoordinator {
         sessions.active = Some(ActiveSession {
             start: std::time::Instant::now(),
             stopped: None,
+            phase_start: std::time::Instant::now(),
             timings: Latencies::default(),
             id,
             state: SessionState::Preparing,
             cancel,
         });
         Some(SessionTicket {
+            style_slot: None,
             id,
             settings: Arc::new(settings),
             scenario,
@@ -221,18 +232,53 @@ impl SessionTicket {
         if active.id != self.id || !active.state.permits(next) {
             return false;
         }
+        let now = std::time::Instant::now();
+        let phase_ms = now.duration_since(active.phase_start).as_millis() as u64;
         match next {
             SessionState::Recording => {
                 active.timings.ready_ms = Some(active.start.elapsed().as_millis() as u64)
             }
-            SessionState::Stopping => active.stopped = Some(std::time::Instant::now()),
+            SessionState::Stopping => active.stopped = Some(now),
+            SessionState::Transcribing => {
+                if active.stopped.is_some() {
+                    active.timings.stop_ms = Some(phase_ms);
+                }
+            }
+            SessionState::Processing => active.timings.recognition_ms = Some(phase_ms),
+            SessionState::Outputting => active.timings.processing_ms = Some(phase_ms),
             SessionState::Complete => {
                 active.timings.final_ms = active.stopped.map(|t| t.elapsed().as_millis() as u64)
             }
             _ => {}
         }
+        // Translation and polish belong to the same processing interval.
+        if !matches!(next, SessionState::Polishing | SessionState::Translating) {
+            active.phase_start = now;
+        }
         active.state = next;
         true
+    }
+
+    pub fn model_acquired(&self, waited: std::time::Duration) {
+        let mut sessions = self.owner.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(active) = sessions
+            .active
+            .as_mut()
+            .filter(|s| s.id == self.id && s.state == SessionState::Transcribing)
+        {
+            active.timings.model_wait_ms = Some(waited.as_millis() as u64);
+        }
+    }
+
+    pub fn output_finished(&self) {
+        let mut sessions = self.owner.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(active) = sessions
+            .active
+            .as_mut()
+            .filter(|s| s.id == self.id && s.state == SessionState::Outputting)
+        {
+            active.timings.output_ms = Some(active.phase_start.elapsed().as_millis() as u64);
+        }
     }
 
     /// Record the first draft actually delivered to the UI, never the text or audio.
@@ -270,6 +316,33 @@ impl SessionTicket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn breakdown_is_scoped_to_the_current_phase_and_session() {
+        let sessions = SessionCoordinator::default();
+        let ticket = sessions.begin(Settings::default()).unwrap();
+        assert!(ticket.transition(SessionState::Stopping));
+        assert!(ticket.transition(SessionState::Transcribing));
+        ticket.model_acquired(std::time::Duration::from_millis(17));
+        assert!(ticket.transition(SessionState::Processing));
+        assert!(ticket.transition(SessionState::Polishing));
+        assert!(ticket.transition(SessionState::Outputting));
+        ticket.output_finished();
+        assert!(ticket.transition(SessionState::Complete));
+        let t = ticket.latencies().unwrap();
+        assert_eq!(t.model_wait_ms, Some(17));
+        assert!(
+            t.stop_ms.is_some()
+                && t.recognition_ms.is_some()
+                && t.processing_ms.is_some()
+                && t.output_ms.is_some()
+        );
+        let next = sessions.begin(Settings::default()).unwrap();
+        ticket.output_finished();
+        ticket.model_acquired(std::time::Duration::ZERO);
+        assert!(next.latencies().unwrap().model_wait_ms.is_none());
+        assert!(next.latencies().unwrap().output_ms.is_none());
+    }
+
     #[test]
     fn timings_are_per_session_and_ignore_late_drafts() {
         let sessions = SessionCoordinator::default();

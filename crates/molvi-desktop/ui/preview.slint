@@ -1,17 +1,18 @@
 import { SettingsColors } from "settings-controls.slint";
 // A display-only overlay. The viewport follows the newest lines without accepting focus.
 import { VoiceEdge } from "voice-feedback.slint";
+export struct PreviewLine { prefix: string, suffix: string }
 export enum PreviewTone { normal, working, error }
 export component PreviewWindow inherits Window {
     in property <bool> motion: true;
     in property <bool> listening;
     in property <float> level;
     private property <float> reveal: 1;
-    private property <color> incoming: root.accent.with-alpha(0.28 + 0.72 * (1 - (1 - reveal) * (1 - reveal)));
+    private property <color> incoming: root.accent.with-alpha(0.70 + 0.30 * (1 - (1 - reveal) * (1 - reveal)));
     Timer {
         interval: 16ms;
         running: root.reveal < 1;
-        triggered => { root.reveal = min(1, root.reveal + 0.08); }
+        triggered => { root.reveal = min(1, root.reveal + 0.20); }
     }
 
     in property <PreviewTone> tone: normal;
@@ -24,12 +25,20 @@ export component PreviewWindow inherits Window {
         ? (root.ui_light ? #9e3f40 : #f4a8a4) : root.tone == PreviewTone.working
         ? (root.ui_light ? #6653a5 : #c1aeff) : root.accent;
 
+    in property <[PreviewLine]> lines;
+    callback layout-lines(string, string);
+    private property <string> probe;
+    public function fits-line(value: string) -> bool {
+        root.probe = value;
+        return measure.preferred-width <= 364px * root.u;
+    }
     public function show-revision(prefix: string, suffix: string) {
         if root.full-text != prefix + suffix || suffix == "" {
             root.reveal = root.motion && suffix != "" ? 0 : 1;
         }
         root.preview_text = prefix;
         root.draft-suffix = suffix;
+        root.layout-lines(prefix, suffix);
     }
     public function show-text(value: string) {
         root.show-revision(value, "");
@@ -54,11 +63,15 @@ export component PreviewWindow inherits Window {
         font-weight: 500;
     }
 
-    // Measure four actual lines in the current font and scale. An arbitrary
-    // pixel cap cuts through the preceding line when the tail scrolls into view.
-    four-lines := Text {
+    measure := Text {
         visible: false;
-        text: "М\nМ\nМ\nМ";
+        text: root.probe;
+        font-size: 16px * root.u;
+        wrap: no-wrap;
+    }
+    line-size := Text {
+        visible: false;
+        text: "М";
         font-size: 16px * root.u;
     }
 
@@ -106,18 +119,28 @@ export component PreviewWindow inherits Window {
             x: 12px * root.u;
             y: header.y + header.height + (header.height > 0px && root.full-text != "" ? 5px * root.u : 0px);
             width: parent.width - 2 * self.x;
-            height: root.full-text == "" ? 0px : min(transcript.preferred-height, four-lines.preferred-height);
+            height: root.lines.length * line-size.preferred-height;
             clip: true;
-            transcript := StyledText {
+            for row[i] in root.lines : Rectangle {
                 width: parent.width;
-                height: self.preferred-height;
-                y: min(0px, parent.height - self.height) + (root.preview_text == "" ? (1 - root.reveal) * 4px * root.u : 0px);
-                animate y { duration: root.motion && root.preview_text != "" && root.listening ? 120ms : 0ms; easing: ease-out; }
-                text: root.status == "" && root.draft-suffix != ""
-                    ? @markdown("\{root.preview_text}<font color=\"\{root.incoming}\">\{root.draft-suffix}</font>")
-                    : @markdown("\{root.full-text}");
-                default-font-size: 16px * root.u;
-                default-color: root.ink;
+                y: i * line-size.preferred-height;
+                height: line-size.preferred-height;
+                stable := Text {
+                    x: 0px;
+                    width: self.preferred-width;
+                    height: parent.height;
+                    text: row.prefix;
+                    font-size: 16px * root.u;
+                    color: root.ink;
+                }
+                Text {
+                    x: stable.width;
+                    width: max(0px, parent.width - self.x);
+                    height: parent.height;
+                    text: row.suffix;
+                    font-size: 16px * root.u;
+                    color: root.status == "" ? root.incoming : root.ink;
+                }
             }
         }
     }

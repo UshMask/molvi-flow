@@ -81,6 +81,20 @@ pub fn translation_direction(source: &str, target: &str) -> anyhow::Result<(Stri
     Ok((source, target))
 }
 
+/// Optional dictation instructions in island display order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct DictationStyle {
+    pub name: String,
+    pub badge: String,
+    pub icon: String,
+    pub prompt: String,
+    pub gguf: String,
+    pub pinned: bool,
+}
+
+pub const MAX_PINNED_STYLES: usize = 5;
+
 /// How recognised text is delivered to the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputMode {
@@ -254,6 +268,7 @@ pub struct Settings {
     pub pipeline_order: u8,
     pub remove_fillers: bool,
     pub fix_quotes: bool,
+    pub dictation_styles: Vec<DictationStyle>,
     pub ai_prompt: String,
     pub selected_text_hotkey: String,
     pub vocabulary_text: String,
@@ -275,6 +290,7 @@ pub struct Settings {
     pub show_island: bool,
     pub pin_island: bool,
     pub collapse_island: bool,
+    pub compact_island: bool,
     /// Application theme. Legacy key: 0 inherits Windows, 1 dark, 2 light.
     pub island_theme: u8,
     pub island_scale: u16,
@@ -303,6 +319,7 @@ pub struct Settings {
     pub hud_enabled: bool,
     pub protect_code: bool,
     pub history_enabled: bool,
+    pub history_hover: bool,
     pub retention_days: u32,
     pub use_system_proxy: bool,
 }
@@ -342,6 +359,7 @@ impl Default for Settings {
             pipeline_order: 0,
             remove_fillers: true,
             fix_quotes: true,
+            dictation_styles: Vec::new(),
             ai_prompt: "Исправь пунктуацию и ошибки, сохрани исходный смысл и тон речи."
                 .to_string(),
             selected_text_hotkey: "Alt + U".to_string(),
@@ -364,6 +382,7 @@ impl Default for Settings {
             show_island: true,
             pin_island: false,
             collapse_island: true,
+            compact_island: true,
             island_theme: 0,
             island_scale: 100,
             island_opacity: 0,
@@ -391,6 +410,7 @@ impl Default for Settings {
             hud_enabled: true,
             protect_code: false,
             history_enabled: true,
+            history_hover: false,
             retention_days: 30,
             use_system_proxy: true,
         }
@@ -486,6 +506,8 @@ impl Settings {
             ) as u8,
             remove_fillers: read_bool(store, "remove_fillers", defaults.remove_fillers),
             fix_quotes: read_bool(store, "fix_quotes", defaults.fix_quotes),
+            dictation_styles: serde_json::from_str(&read_string(store, "dictation_styles", "[]"))
+                .unwrap_or_default(),
             ai_prompt: read_string(store, "ai_prompt", &defaults.ai_prompt),
             selected_text_hotkey: read_string(
                 store,
@@ -529,6 +551,7 @@ impl Settings {
                 defaults.voice_commands_enabled,
             ),
             show_island: read_bool(store, "show_island", defaults.show_island),
+            compact_island: read_bool(store, "compact_island", defaults.compact_island),
             collapse_island: read_bool(store, "collapse_island", defaults.collapse_island),
             pin_island: match store.get_setting("pin_island") {
                 Ok(None) => read_bool(store, "island_pinned", defaults.pin_island),
@@ -584,6 +607,7 @@ impl Settings {
             microphone_enabled: read_bool(store, "microphone_enabled", defaults.microphone_enabled),
             hud_enabled: read_bool(store, "hud_enabled", defaults.hud_enabled),
             protect_code: read_bool(store, "protect_code", defaults.protect_code),
+            history_hover: read_bool(store, "history_hover", defaults.history_hover),
             history_enabled: read_bool(store, "history_enabled", defaults.history_enabled),
             // Startup enforces this policy before the user sees any window.
             // A corrupted value or read error must not trigger deletion.
@@ -636,6 +660,24 @@ impl Settings {
         normalize_string(&mut self.translation_url, &defaults.translation_url);
         normalize_string(&mut self.translate_model, &defaults.translate_model);
         normalize_string(&mut self.ai_prompt, &defaults.ai_prompt);
+        let mut pinned = 0;
+        self.dictation_styles.retain_mut(|style| {
+            style.name = style.name.trim().to_owned();
+            style.prompt = style.prompt.trim().to_owned();
+            style.gguf = style.gguf.trim().to_owned();
+            style.badge = style.badge.trim().chars().take(2).collect();
+            if style.name.is_empty() || style.prompt.is_empty() {
+                return false;
+            }
+            if style.badge.is_empty() {
+                style.badge = style.name.chars().take(1).collect();
+            }
+            if style.pinned {
+                pinned += 1;
+                style.pinned = pinned <= MAX_PINNED_STYLES;
+            }
+            true
+        });
         normalize_string(
             &mut self.selected_text_hotkey,
             &defaults.selected_text_hotkey,
@@ -720,6 +762,10 @@ impl Settings {
             ("pipeline_order", normalized.pipeline_order.to_string()),
             ("remove_fillers", bool_to_setting(normalized.remove_fillers)),
             ("fix_quotes", bool_to_setting(normalized.fix_quotes)),
+            (
+                "dictation_styles",
+                serde_json::to_string(&normalized.dictation_styles).expect("serializable styles"),
+            ),
             ("ai_prompt", normalized.ai_prompt.clone()),
             (
                 "selected_text_hotkey",
@@ -780,6 +826,8 @@ impl Settings {
             ("island_opacity", normalized.island_opacity.to_string()),
             ("live_preview", bool_to_setting(normalized.live_preview)),
             ("preview_timeout", normalized.preview_timeout.to_string()),
+            ("compact_island", bool_to_setting(normalized.compact_island)),
+            ("history_hover", bool_to_setting(normalized.history_hover)),
             (
                 "history_enabled",
                 bool_to_setting(normalized.history_enabled),
@@ -1118,13 +1166,29 @@ mod tests {
         assert!(store.get_setting("custom_llm_key").unwrap().is_none());
     }
     #[test]
+    fn compact_island_keeps_existing_style_choices_and_roundtrips() {
+        let store = crate::HistoryStore::open_in_memory().unwrap();
+        store.set_setting("collapse_island", "0").unwrap();
+        let mut settings = super::Settings::load(&store);
+        assert!(settings.compact_island && !settings.collapse_island);
+        settings.compact_island = false;
+        settings.save(&store).unwrap();
+        assert!(!super::Settings::load(&store).compact_island);
+    }
+
+    #[test]
     fn history_policy_migrates_and_round_trips() {
         let store = crate::HistoryStore::open_in_memory().unwrap();
         let mut settings = super::Settings::load(&store);
-        assert!(settings.history_enabled);
+        assert!(settings.history_enabled && !settings.history_hover);
+        settings.history_hover = true;
+        settings.save(&store).unwrap();
+        assert!(super::Settings::load(&store).history_hover);
+        settings.history_hover = false;
         settings.history_enabled = false;
         settings.save(&store).unwrap();
         assert!(!super::Settings::load(&store).history_enabled);
+        assert!(!super::Settings::load(&store).history_hover);
     }
     use super::*;
 
@@ -1570,6 +1634,41 @@ mod tests {
         assert_eq!(Settings::load(&store), settings);
         assert!(settings.translation_backend.is_local());
         assert!(!settings.editing_is_local());
+    }
+
+    #[test]
+    fn styles_migrate_and_limit_only_pins() {
+        let store = store();
+        store.set_setting("ai_prompt", "Старая инструкция").unwrap();
+        let mut s = Settings::load(&store);
+        assert!(s.dictation_styles.is_empty());
+        store
+            .set_setting(
+                "dictation_styles",
+                r#"[{"name":"Старый","badge":"С","prompt":"Сохрани смысл","pinned":true}]"#,
+            )
+            .unwrap();
+        let old = Settings::load(&store);
+        assert!(old.dictation_styles[0].icon.is_empty());
+        assert_eq!(old.dictation_styles[0].badge, "С");
+        s.dictation_styles = (1..=6)
+            .map(|i| DictationStyle {
+                name: format!("Стиль {i}"),
+                prompt: "Правка".into(),
+                pinned: true,
+                ..Default::default()
+            })
+            .collect();
+        s.dictation_styles[0].icon = "briefcase".into();
+        s.save(&store).unwrap();
+        let loaded = Settings::load(&store);
+        assert_eq!(loaded.dictation_styles[0].icon, "briefcase");
+        assert_eq!(loaded.dictation_styles.len(), 6);
+        assert_eq!(
+            loaded.dictation_styles.iter().filter(|s| s.pinned).count(),
+            5
+        );
+        assert_eq!(loaded.ai_prompt, "Старая инструкция");
     }
 
     #[test]

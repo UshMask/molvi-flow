@@ -25,6 +25,9 @@ struct Buffer {
     revision: u64,
     time: String,
     text: String,
+    // The automatic transcript and the undo point for manual edits are distinct.
+    raw: Option<String>,
+    showing_raw: bool,
     original: Option<String>,
     status: String,
     delivery: Delivery,
@@ -37,6 +40,8 @@ static BUFFER: Mutex<Buffer> = Mutex::new(Buffer {
     revision: 0,
     time: String::new(),
     text: String::new(),
+    raw: None,
+    showing_raw: false,
     original: None,
     status: String::new(),
     delivery: Delivery::Complete,
@@ -54,9 +59,11 @@ impl Buffer {
         }
     }
 
-    fn replace(&mut self, text: &str, status: &str, delivery: Delivery) {
+    fn replace(&mut self, text: &str, raw: &str, status: &str, delivery: Delivery) {
         self.invalidate();
         self.text = text.to_owned();
+        self.raw = (text != raw && !raw.trim().is_empty()).then(|| raw.to_owned());
+        self.showing_raw = false;
         self.history_id = None;
         self.time.clear();
         #[cfg(windows)]
@@ -72,8 +79,28 @@ impl Buffer {
         self.force_local = false;
     }
 
+    fn displayed(&self) -> &str {
+        if self.showing_raw {
+            self.raw.as_deref().unwrap_or(&self.text)
+        } else {
+            &self.text
+        }
+    }
+
+    fn has_alternative(&self) -> bool {
+        self.raw.as_ref().is_some_and(|raw| raw != &self.text)
+    }
+
+    fn switch_version(&mut self) {
+        if self.has_alternative() {
+            self.invalidate();
+            self.showing_raw = !self.showing_raw;
+        }
+    }
+
     fn polish(&mut self, text: String) {
         self.invalidate();
+        self.showing_raw = false;
         let previous = std::mem::replace(&mut self.text, text);
         // Keep the first input, even after several consecutive refinements.
         // App restrictions and the partial-delivery warning stay in effect.
@@ -86,6 +113,7 @@ impl Buffer {
             return false;
         };
         self.invalidate();
+        self.showing_raw = false;
         self.text = original;
         self.status = "Исходный текст".into();
         true
@@ -100,7 +128,7 @@ impl Buffer {
 
     fn history_deleted(&mut self, id: i64, raw: &str, text: &str) {
         if self.history_id == Some(id) {
-            self.replace("", "", Delivery::Complete);
+            self.replace("", "", "", Delivery::Complete);
         } else if self
             .planned
             .as_ref()
@@ -116,9 +144,14 @@ impl Buffer {
         self.delivery = Delivery::Partial;
     }
 
+    fn contains(&self, text: &str) -> bool {
+        self.text == text
+            || self.original.as_deref() == Some(text)
+            || self.raw.as_deref() == Some(text)
+    }
+
     fn needs_confirmation(&self, text: &str) -> bool {
-        self.delivery == Delivery::Partial
-            && (self.text == text || self.original.as_deref() == Some(text))
+        self.delivery == Delivery::Partial && self.contains(text)
     }
 
     fn take_for_paste(&mut self, now: Instant) -> Result<String, &'static str> {
@@ -134,17 +167,18 @@ impl Buffer {
         if self.delivery == Delivery::Partial {
             return Err(PARTIAL_WARNING);
         }
-        Ok(self.text.clone())
+        Ok(self.displayed().to_owned())
     }
 }
 
 pub fn remember(text: &str, status: &str, delivery: Delivery, process: &str, force_local: bool) {
-    remember_linked(None, text, status, delivery, process, force_local)
+    remember_linked(None, text, text, status, delivery, process, force_local)
 }
 
 pub fn remember_linked(
     id: Option<i64>,
     text: &str,
+    raw: &str,
     status: &str,
     delivery: Delivery,
     process: &str,
@@ -152,14 +186,17 @@ pub fn remember_linked(
 ) {
     if !text.trim().is_empty() {
         let mut b = BUFFER.lock().unwrap();
-        b.replace(text, status, delivery);
+        b.replace(text, raw, status, delivery);
         b.history_id = id;
         b.process = process.to_owned();
         b.force_local = force_local;
     }
 }
 pub fn clear() {
-    BUFFER.lock().unwrap().replace("", "", Delivery::Complete);
+    BUFFER
+        .lock()
+        .unwrap()
+        .replace("", "", "", Delivery::Complete);
 }
 pub fn history_changed(row: &crate::HistoryRecord, text: &str) {
     if let Ok(id) = row.id.parse() {
@@ -228,7 +265,7 @@ pub fn paste(
             Ok(OutputResult::CopiedFallback(reason)) => reason,
             Ok(OutputResult::PartiallyInserted { .. }) => {
                 let mut b = BUFFER.lock().unwrap();
-                if b.text == text || b.original.as_deref() == Some(text.as_str()) {
+                if b.contains(&text) {
                     b.partial();
                 }
                 "Часть текста могла попасть в поле. Проверьте его перед повтором.".into()
@@ -314,12 +351,36 @@ pub fn update_timings(t: molvi_core::session::Latencies) {
     if let Some(n) = t.final_ms {
         labels.push(format!("После остановки {n} мс"))
     }
-    *TIMINGS.lock().unwrap() = labels.join("   ·   ");
+    let mut details = Vec::new();
+    if let Some(ms) = t.stop_ms {
+        details.push(format!("Остановка {ms} мс"));
+    }
+    if let Some(ms) = t.recognition_ms {
+        let mut label = format!("Распознавание {ms} мс");
+        if let Some(wait) = t.model_wait_ms {
+            label.push_str(&format!(" (из них ожидание модели {wait} мс)"));
+        }
+        details.push(label);
+    }
+    if let Some(ms) = t.processing_ms {
+        details.push(format!("Обработка {ms} мс"));
+    }
+    if let Some(ms) = t.output_ms {
+        details.push(format!("Вывод {ms} мс"));
+    }
+    *TIMINGS.lock().unwrap() = [labels.join("   ·   "), details.join("   ·   ")].join("\n");
 }
 
 fn linked_row(b: &Buffer, store: &HistoryStore) -> Option<crate::HistoryRecord> {
     let entry = store.history_entry(b.history_id?).ok()??;
     (entry.final_text == b.text).then(|| crate::history::record(entry))
+}
+
+fn display_version(ui: &SettingsWindow, b: &Buffer) {
+    ui.set_last_text(b.displayed().into());
+    ui.set_last_has_raw(b.has_alternative());
+    ui.set_last_showing_raw(b.showing_raw);
+    ui.set_last_can_restore(!b.showing_raw && b.original.is_some());
 }
 
 pub(crate) fn connect_editor(
@@ -328,6 +389,24 @@ pub(crate) fn connect_editor(
     state: Arc<Mutex<Settings>>,
     store: Arc<HistoryStore>,
 ) {
+    let weak = ui.as_weak();
+    ui.on_last_switch_version(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let mut b = BUFFER.lock().unwrap();
+        if ui.get_last_busy()
+            || ui.get_editing_result()
+            || b.displayed() != ui.get_last_text().as_str()
+            || !b.has_alternative()
+        {
+            return;
+        }
+        b.switch_version();
+        ui.set_learn_from("".into());
+        display_version(&ui, &b);
+        ui.set_settings_status(
+            "Для копирования и повтора вставки выбрана показанная версия".into(),
+        );
+    });
     let revision = std::rc::Rc::new(std::cell::Cell::new(0));
     let editing = revision.clone();
     let weak = ui.as_weak();
@@ -396,10 +475,10 @@ pub(crate) fn connect_editor(
         }
         saving.set(b.revision);
         let app = b.process.clone();
+        display_version(&ui, &b);
         drop(b);
         ui.set_result_draft("".into());
         ui.set_editing_result(false);
-        ui.set_last_text(draft.into());
         ui.set_settings_status(
             if update {
                 "Текст обновлён на главной и в истории"
@@ -411,6 +490,7 @@ pub(crate) fn connect_editor(
         if let Some(pair) = suggestion {
             ui.set_learn_from(pair.from.into());
             ui.set_learn_to(pair.to.into());
+            ui.set_scope_name(crate::history::scope_label(&app).into());
             ui.set_learn_app(app.into());
             ui.set_learn_count(pair.count as i32);
         }
@@ -419,6 +499,18 @@ pub(crate) fn connect_editor(
                 h.window().is_visible() && !h.get_locked() && h.get_learn_from().is_empty()
             }) {
                 crate::history::refresh(&h, &edit_store);
+            }
+        }
+    });
+    let saved_rule = std::rc::Rc::new(std::cell::Cell::new(None));
+    ui.on_undo_rule({
+        let weak = ui.as_weak();
+        let db = store.clone();
+        let saved = saved_rule.clone();
+        move || {
+            if let Some(ui) = weak.upgrade().filter(|w| !w.get_learned_rule().is_empty()) {
+                ui.set_learned_rule("".into());
+                ui.set_settings_status(crate::history::undo_rule(&db, saved.take()).into());
             }
         }
     });
@@ -443,7 +535,9 @@ pub(crate) fn connect_editor(
             ui.get_learn_to().to_string(),
             app.to_string(),
         ) {
-            Ok(msg) => {
+            Ok((entry, msg)) => {
+                ui.set_learned_rule(crate::history::learned_label(&entry).into());
+                saved_rule.set(Some(entry));
                 ui.set_learn_from("".into());
                 ui.set_settings_status(msg.into());
             }
@@ -487,6 +581,8 @@ pub fn connect(
         if let Some(ui) = weak.upgrade() {
             ui.set_learn_from("".into());
             ui.set_last_text("".into());
+            ui.set_last_has_raw(false);
+            ui.set_last_showing_raw(false);
             ui.set_last_can_restore(false);
             ui.set_last_partial(false);
             ui.set_settings_status("Очищена только оперативная память".into());
@@ -498,8 +594,7 @@ pub fn connect(
         let mut b = BUFFER.lock().unwrap();
         if !ui.get_last_busy() && b.text == ui.get_last_text().as_str() && b.restore() {
             ui.set_learn_from("".into());
-            ui.set_last_text(b.text.as_str().into());
-            ui.set_last_can_restore(false);
+            display_version(&ui, &b);
             ui.set_settings_status("Исходный текст восстановлен".into());
         }
     });
@@ -547,8 +642,7 @@ pub fn connect(
                 ui.set_settings_status(match result {
                     Ok(t) if !t.trim().is_empty() => {
                         b.polish(t);
-                        ui.set_last_text(b.text.as_str().into());
-                        ui.set_last_can_restore(true);
+                        display_version(&ui, &b);
                         "Готово. Исходный текст можно вернуть до замены, очистки или выхода.".into()
                     }
                     Ok(_) => "Модель вернула пустой ответ".into(),
@@ -585,15 +679,14 @@ pub fn connect(
             {
                 let b = BUFFER.lock().unwrap();
                 if last_revision != Some(b.revision) {
-                    if ui.get_last_text().as_str() != b.text || b.text.is_empty() {
+                    if ui.get_last_text().as_str() != b.displayed() || b.text.is_empty() {
                         ui.set_learn_from("".into());
                     }
-                    ui.set_last_text(b.text.as_str().into());
+                    display_version(&ui, &b);
                     ui.set_last_status(b.status.as_str().into());
                     ui.set_last_time(b.time.as_str().into());
                     ui.set_last_error(b.delivery != Delivery::Complete);
                     ui.set_last_partial(b.delivery == Delivery::Partial);
-                    ui.set_last_can_restore(b.original.is_some());
                     last_revision = Some(b.revision);
                 }
             }
@@ -619,7 +712,7 @@ pub fn connect(
                 } else {
                     0
                 };
-                let revision = island.get_plan_revision();
+                let revision = (island.get_plan_revision(), island.get_style_slot());
                 if previous.as_ref().is_none_or(|(s, m, p, r)| {
                     s != &*settings || *m != mode || *p != pid || *r != revision
                 }) {
@@ -628,7 +721,9 @@ pub fn connect(
                     } else {
                         crate::context::ActiveAppContext::for_process(pid).process_name
                     };
-                    refresh_route(&ui, &island, &settings, &store, &process);
+                    let mut route = settings.clone();
+                    crate::styles::apply(&mut route, island.get_style_slot());
+                    refresh_route(&ui, &island, &route, &store, &process);
                     previous = Some((settings.clone(), mode, pid, revision));
                 }
                 ui.set_home_capturing(sessions.is_capturing());
@@ -655,9 +750,59 @@ pub fn connect(
 mod tests {
     use super::*;
     #[test]
+    fn raw_and_edited_versions_survive_output_failure_without_a_history_row() {
+        let mut b = Buffer::default();
+        let raw = "Пришли, пожалуйста, смету.";
+        b.replace("Send the estimate.", raw, "Ошибка вывода", Delivery::Failed);
+        b.process = "editor.exe".into();
+        b.force_local = true;
+        b.planned = Some((b.text.clone(), Instant::now() + Duration::from_secs(30)));
+        b.switch_version();
+        assert!(b.history_id.is_none());
+        assert_eq!(b.displayed(), raw);
+        assert!(b.take_for_paste(Instant::now()).is_err());
+        assert_eq!(b.take_for_paste(Instant::now()).unwrap(), raw);
+        b.switch_version();
+        assert_eq!(b.displayed(), "Send the estimate.");
+        b.polish("Please send the estimate.".into());
+        b.switch_version();
+        assert_eq!(b.displayed(), raw);
+        b.switch_version();
+        assert_eq!(b.displayed(), "Please send the estimate.");
+        assert!(b.restore());
+        assert_eq!(b.displayed(), "Send the estimate.");
+        assert_eq!(b.process, "editor.exe");
+        assert!(b.force_local);
+        b.switch_version();
+        b.replace("", "", "", Delivery::Complete);
+        assert!(b.raw.is_none() && !b.showing_raw && !b.restore());
+        assert!(b.take_for_paste(Instant::now()).is_err());
+    }
+
+    #[test]
+    fn raw_only_available_for_a_distinct_transcript_and_cleared_on_replacement_or_deletion() {
+        let mut b = Buffer::default();
+        b.replace("Перевод", "Исходник", "", Delivery::Partial);
+        b.switch_version();
+        assert_eq!(b.displayed(), "Исходник");
+        assert!(b.needs_confirmation("Исходник"));
+        assert!(b.needs_confirmation("Перевод"));
+        assert_eq!(b.take_for_paste(Instant::now()), Err(PARTIAL_WARNING));
+        b.replace("Итог", "Итог", "", Delivery::Complete);
+        assert!(!b.has_alternative() && !b.showing_raw);
+        b.replace("Заметка", "  ", "", Delivery::Complete);
+        assert!(b.raw.is_none());
+        b.replace("Итог", "Исходник", "", Delivery::Complete);
+        b.history_id = Some(8);
+        b.switch_version();
+        b.history_deleted(8, "Исходник", "Итог");
+        assert!(b.raw.is_none() && b.displayed().is_empty());
+    }
+
+    #[test]
     fn same_text_different_history_ids_never_cross() {
         let mut b = Buffer::default();
-        b.replace("Два", "", Delivery::Complete);
+        b.replace("Два", "", "", Delivery::Complete);
         b.history_id = Some(2);
         b.history_changed(1, "Два", "Три");
         b.history_deleted(1, "Два", "Два");
@@ -674,7 +819,7 @@ mod tests {
     #[test]
     fn planned_paste_expires_without_pasting_an_unrelated_result() {
         let mut b = Buffer::default();
-        b.replace("Диктовка", "Готово", Delivery::Complete);
+        b.replace("Диктовка", "", "Готово", Delivery::Complete);
         b.planned = Some(("История".into(), Instant::now()));
         assert!(b.take_for_paste(Instant::now()).is_err());
         assert_eq!(b.take_for_paste(Instant::now()).unwrap(), "Диктовка");
@@ -682,21 +827,23 @@ mod tests {
         assert_eq!(b.take_for_paste(Instant::now()).unwrap(), "История");
         assert_eq!(b.take_for_paste(Instant::now()).unwrap(), "Диктовка");
         b.planned = Some(("История".into(), Instant::now() + Duration::from_secs(10)));
-        b.replace("Другая запись", "Готово", Delivery::Complete);
+        b.replace("Другая запись", "", "Готово", Delivery::Complete);
         assert!(b.take_for_paste(Instant::now()).is_err());
-        b.replace("", "", Delivery::Complete);
+        b.replace("", "", "", Delivery::Complete);
         assert!(b.take_for_paste(Instant::now()).is_err());
     }
 
     #[test]
     fn manual_polish_can_restore_without_history_and_keeps_app_restrictions() {
         let mut b = Buffer::default();
-        b.replace("Исходник", "Готово", Delivery::Complete);
+        b.replace("Исходник", "Исходник", "Готово", Delivery::Complete);
+        assert!(b.raw.is_none());
         b.process = "editor.exe".into();
         b.force_local = true;
-        b.polish("Первая версия".into());
-        b.polish("Вторая версия".into());
-        assert_eq!(b.take_for_paste(Instant::now()).unwrap(), "Вторая версия");
+        b.polish("Первая правка".into());
+        b.polish("Вторая правка".into());
+        b.polish("После ИИ".into());
+        assert_eq!(b.take_for_paste(Instant::now()).unwrap(), "После ИИ");
         assert!(b.restore());
         assert_eq!(b.text, "Исходник");
         assert!(b.force_local);
@@ -706,9 +853,9 @@ mod tests {
         b.history_id = Some(7);
         b.history_deleted(7, "Исходник", "Итог");
         assert!(b.text.is_empty() && !b.restore());
-        b.replace("Один", "", Delivery::Complete);
+        b.replace("Один", "", "", Delivery::Complete);
         b.polish("Два".into());
-        b.replace("Три", "", Delivery::Complete);
+        b.replace("Три", "", "", Delivery::Complete);
         assert!(!b.restore());
         assert_eq!(b.text, "Три");
     }
@@ -718,6 +865,7 @@ mod tests {
         let mut b = Buffer::default();
         b.replace(
             "Весь текст",
+            "",
             "Перевод недоступен · Частичная вставка",
             Delivery::Partial,
         );
@@ -730,7 +878,7 @@ mod tests {
         b.planned = Some((b.text.clone(), Instant::now() + Duration::from_secs(30)));
         assert_eq!(b.take_for_paste(Instant::now()).unwrap(), "Весь текст");
         assert!(b.take_for_paste(Instant::now()).is_err());
-        b.replace("Свежая запись", "", Delivery::Complete);
+        b.replace("Свежая запись", "", "", Delivery::Complete);
         assert_eq!(b.take_for_paste(Instant::now()).unwrap(), "Свежая запись");
         b.partial();
         assert_eq!(b.take_for_paste(Instant::now()), Err(PARTIAL_WARNING));

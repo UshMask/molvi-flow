@@ -700,8 +700,11 @@ mod state_tests {
             (VK_LCONTROL, VK_LWIN),
             (VK_LWIN, VK_LCONTROL),
             (VK_RCONTROL, VK_LWIN),
+            (VK_LWIN, VK_RCONTROL),
+            (VK_LCONTROL, VK_RWIN),
             (VK_RWIN, VK_LCONTROL),
             (VK_RCONTROL, VK_RWIN),
+            (VK_RWIN, VK_RCONTROL),
         ] {
             let (sender, _) = mpsc::unbounded_channel();
             let mut hook = HookState {

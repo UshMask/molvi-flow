@@ -241,12 +241,13 @@ pub(super) fn connect(
         wizard_window.on_finish_quick_setup({
             let wizard_weak = wizard_weak.clone();
             let island = window_weak.clone();
+            let controller = island_controller.clone();
             let settings_weak = settings_weak.clone();
             let settings_state = settings_state.clone();
             let store = history_store.clone();
             let mic_test = mic_test.clone();
             let open_settings = open_settings.clone();
-            move |defer_download| {
+            move |defer_download, notepad| {
                 let Some(wizard) = wizard_weak.upgrade() else {
                     return;
                 };
@@ -254,13 +255,16 @@ pub(super) fn connect(
                 let Some(settings) = settings_weak.upgrade() else {
                     return;
                 };
-                finish_quick(
+                let open_notepad = notepad && !defer_download && wizard.get_first_setup()
+                    && !wizard.get_trial_text().is_empty() && is_first_run(&store);
+                let finished = finish_quick(
                     &wizard,
                     &settings,
                     &store,
                     defer_download,
                     |saved| {
                         hotkeys.apply_config(HotkeyConfig::settings(&saved));
+                        island::apply_settings(&island, &saved, &controller);
                         *settings_state.lock().unwrap() = saved;
                         if let Some(window) = island.upgrade() {
                             window.invoke_refresh_processing(true);
@@ -268,6 +272,10 @@ pub(super) fn connect(
                     },
                     &*open_settings,
                 );
+                if finished && open_notepad && !launch_notepad() {
+                    open_settings();
+                    settings.set_settings_status("Настройки сохранены. Не удалось открыть Блокнот. Откройте любой редактор для диктовки.".into());
+                }
             }
         });
         wizard_window.on_preview_sample({
@@ -493,6 +501,20 @@ fn quick_options(ui: &WizardWindow) -> onboarding::QuickOptions {
 }
 
 /// Reopening the quick flow must never overwrite an existing profile.
+fn launch_notepad() -> bool {
+    // No transcript, file or command line is passed to the editor.
+    let Some(windows) = std::env::var_os("SystemRoot") else {
+        return false;
+    };
+    std::process::Command::new(
+        std::path::PathBuf::from(windows)
+            .join("System32")
+            .join("notepad.exe"),
+    )
+    .spawn()
+    .is_ok()
+}
+
 pub(super) fn finish_quick(
     wizard: &WizardWindow,
     settings: &SettingsWindow,
@@ -500,18 +522,18 @@ pub(super) fn finish_quick(
     defer_download: bool,
     apply_saved: impl FnOnce(Settings),
     open_settings: &dyn Fn(),
-) {
+) -> bool {
     let allowed = if defer_download {
         wizard.get_quick_step() == 1
     } else {
         wizard.get_quick_step() == 2 && wizard.get_local_model_ready()
     };
     if wizard.get_trial_busy() || wizard.get_is_testing_mic() || wizard.get_model_busy() {
-        return;
+        return false;
     }
     if !allowed {
         wizard.set_quick_step(1);
-        return;
+        return false;
     }
     if is_first_run(store) {
         let model = LocalAsrModel::from_index(wizard.get_model_index().into());
@@ -524,7 +546,7 @@ pub(super) fn finish_quick(
             quick_options(wizard),
         ) {
             wizard.set_trial_status(format!("Не удалось сохранить настройки: {err}").into());
-            return;
+            return false;
         }
         let saved = Settings::load(store);
         apply_settings_to_ui(settings, &saved);
@@ -536,6 +558,7 @@ pub(super) fn finish_quick(
         settings.invoke_refresh_local_model();
         open_settings();
     }
+    true
 }
 
 pub(super) fn prepare_quick_wizard(
@@ -577,6 +600,7 @@ pub(super) fn prepare_quick_wizard(
     wizard.set_first_setup(first);
     wizard.set_mic_device("".into());
     wizard.set_keep_history(settings.history_enabled);
+    wizard.set_comp_rewind(settings.rewind_enabled);
     wizard.set_denoise(settings.rnnoise_enabled);
     wizard.set_history_label(if settings.retention_days == 0 {
         "Хранить историю диктовок без ограничения срока".into()

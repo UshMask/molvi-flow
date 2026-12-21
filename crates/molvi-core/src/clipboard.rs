@@ -586,7 +586,8 @@ impl ClipboardInjector {
     }
 }
 
-fn clipboard_sequence() -> u32 {
+/// Detect an intervening copy while a requested transformation is running.
+pub fn clipboard_sequence() -> u32 {
     #[cfg(target_os = "windows")]
     unsafe {
         windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber()

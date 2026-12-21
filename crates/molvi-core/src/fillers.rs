@@ -5,11 +5,8 @@
 //! `хмм` -> `хм`). Listing spellings is pointless — recognition writes the same mumble
 //! differently every time.
 //!
-//! Two deliberate additions over the C# original:
-//! * multi-word verbal fillers (`ну типа`, `как бы`, `короче`, `в общем`) are
-//!   still removed — the previous Rust implementation did so and the product tests rely on it;
-//! * when a filler is deleted exactly one of the two separators around it survives, preferring the
-//!   one that carries punctuation, so neighbouring words never get glued together.
+//! Keep ambiguous words unless their position and punctuation mark an introduction.
+//! Quoted examples and inline code are opaque to the filler pass.
 
 /// Collapsed forms that are rubbish in full and go even without being drawn out.
 /// Every entry must be at most two letters — that is all the length gate lets through.
@@ -25,17 +22,6 @@ const STRETCHABLE: &[&str] = &["ну", "но", "да", "нет", "вот", "та
 /// `и` is deliberately absent: the engine writes the abbreviation `ИИ` in lower case too
 /// (`ии`), which collapses to `и` and would be deleted as a drawn-out sound.
 const FILLER_SOUNDS: &[&str] = &["э", "а", "ы", "у", "м", "о"];
-
-/// Multi-word verbal fillers kept from the pre-port implementation. Patterns are matched on whole
-/// words only (whitespace or a hyphen may stand between the words).
-const VERBAL_FILLERS: &[&[&str]] = &[
-    &["в", "общем", "то"],
-    &["в", "общем"],
-    &["ну", "типа"],
-    &["типа"],
-    &["как", "бы"],
-    &["короче"],
-];
 
 fn is_hyphen(c: char) -> bool {
     c == '-' || c == '\u{2011}'
@@ -99,26 +85,22 @@ fn restore_case(s: &str, original: &str) -> String {
 }
 
 /// Streaming state of the word-by-word filler pass (a direct port of `Fillers.Strip`).
-struct SoundState {
+struct SoundState<'a> {
     result: String,
-    word: String,
     sep: String,
-    prev_word: String,
-    sep_after: String,
+    prev_word: &'a str,
     dropped: bool,
     did_drop: bool,
     pending_capital: bool,
     dropped_was_upper: bool,
 }
 
-impl SoundState {
+impl<'a> SoundState<'a> {
     fn new(capacity: usize) -> Self {
         Self {
             result: String::with_capacity(capacity),
-            word: String::new(),
             sep: String::new(),
-            prev_word: String::new(),
-            sep_after: String::new(),
+            prev_word: "",
             dropped: false,
             did_drop: false,
             pending_capital: false,
@@ -126,27 +108,26 @@ impl SoundState {
         }
     }
 
-    fn flush(&mut self) {
-        if self.word.is_empty() {
-            return;
-        }
-        let word = std::mem::take(&mut self.word);
-
+    fn push_word(&mut self, word: &'a str, after: &str) {
         // Digits are never touched: collapsing repeats turned `100` into `10`. Nor are
         // all-caps abbreviations: `ИИ` collapsed to `и` and went as a filler.
         let untouchable = word.chars().any(|c| c.is_numeric())
+            || word == "мм"
+            || (word == "Э" && after.starts_with('.'))
+            || (word == "э" && self.prev_word.to_lowercase().starts_with("букв"))
             || (word.chars().count() >= 2
                 && word.chars().all(|c| !c.is_alphabetic() || c.is_uppercase()));
         if untouchable {
             self.result.push_str(&self.sep);
-            self.result.push_str(&word);
+            self.result.push_str(word);
             self.prev_word = word;
             self.sep.clear();
             self.dropped = false;
+            self.pending_capital = false;
             return;
         }
 
-        let collapsed = collapsed(&word);
+        let collapsed = collapsed(word);
         let shrank = collapsed.chars().count() < word.chars().count();
         // `5 мм` is millimetres, not mumbling — a number on the left clears the suspicion.
         let after_number = self.prev_word.chars().any(|c| c.is_numeric());
@@ -172,9 +153,9 @@ impl SoundState {
         // A drawn-out real word is straightened, keeping the case of its first letter.
         let stretched = shrank && STRETCHABLE.iter().any(|s| *s == collapsed);
         let mut emitted = if stretched {
-            restore_case(&collapsed, &word)
+            restore_case(&collapsed, word)
         } else {
-            word.clone()
+            word.to_owned()
         };
         if self.pending_capital {
             emitted = capitalize_first(&emitted);
@@ -193,15 +174,15 @@ impl SoundState {
     /// stays: `Ну, эээ, дальше` -> `Ну, дальше`, but `Проверка эээ. Сто` ->
     /// `Проверка. Сто`, not two sentences glued into one. Only now can the capitalisation be
     /// decided: there were two separators around the filler and exactly one survived.
-    fn pick_separator(&mut self) {
-        if !has_punct(&self.sep) && has_punct(&self.sep_after) {
-            self.sep = std::mem::take(&mut self.sep_after);
+    fn pick_separator(&mut self, after: &str) {
+        if !has_punct(&self.sep) && has_punct(after) {
+            self.sep.clear();
+            self.sep.push_str(after);
         }
         if (self.result.is_empty() && self.dropped_was_upper) || ends_sentence(&self.sep) {
             self.pending_capital = true;
         }
         self.dropped_was_upper = false;
-        self.sep_after.clear();
         self.dropped = false;
     }
 }
@@ -211,189 +192,115 @@ pub fn clean_fillers(input: &str) -> String {
     if input.is_empty() {
         return String::new();
     }
-    let (stripped, dropped_phrases) = strip_verbal_fillers(input);
-    let (stripped, dropped_sounds) = strip_sounds(&stripped);
-    // The tidy-up repairs traces of a removal. With nothing removed it must not run: it would
-    // reformat punctuation nobody asked it to touch.
-    if dropped_phrases || dropped_sounds {
-        tidy(&stripped)
-    } else {
-        stripped
-    }
-}
-
-fn strip_sounds(text: &str) -> (String, bool) {
-    let mut state = SoundState::new(text.len());
-    for ch in text.chars() {
-        if ch.is_alphanumeric() || is_hyphen(ch) {
-            if state.dropped {
-                state.pick_separator();
-            }
-            state.word.push(ch);
+    let mut state = SoundState::new(input.len());
+    let words = tokenize_words(input);
+    let mut previous_end = 0;
+    let mut i = 0;
+    while i < words.len() {
+        let (start, end) = words[i];
+        let before = &input[previous_end..start];
+        if state.dropped {
+            state.pick_separator(before);
         } else {
-            state.flush();
-            if state.dropped {
-                state.sep_after.push(ch);
-            } else {
-                state.sep.push(ch);
-            }
+            state.sep.push_str(before);
         }
+        let count = introductory_filler(input, &words[i..], state.result.is_empty(), before);
+        if count > 0 {
+            // Keep the separator BEFORE the introduction. Only consume the
+            // optional comma and spaces belonging to the filler itself.
+            state.pending_capital |=
+                state.result.is_empty() && input[start..end].starts_with(char::is_uppercase);
+            i += count;
+            previous_end = words[i].0;
+            continue;
+        }
+        state.push_word(&input[start..end], &input[end..]);
+        previous_end = end;
+        i += 1;
     }
     if state.dropped {
-        state.pick_separator();
+        state.pick_separator(&input[previous_end..]);
+    } else {
+        state.sep.push_str(&input[previous_end..]);
     }
-    state.flush();
-    let trailing = std::mem::take(&mut state.sep);
-    state.result.push_str(&trailing);
-    (state.result, state.did_drop)
+    state.result.push_str(&state.sep);
+    if state.did_drop {
+        state
+            .result
+            .trim_start_matches(|c: char| {
+                c.is_whitespace() || matches!(c, ',' | ';' | ':' | '.' | '!' | '?' | '…')
+            })
+            .trim_end()
+            .to_owned()
+    } else {
+        state.result
+    }
 }
 
-/// Cleans up after a removal, and only after one: a doubled space and a mark left at the very start
-/// of the line. The punctuation of the surrounding text is not touched.
-fn tidy(s: &str) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let mut collapsed = String::with_capacity(s.len());
-    let mut i = 0;
-    while i < chars.len() {
-        let ch = chars[i];
-        if ch == ' ' || ch == '\t' {
-            let mut j = i;
-            while j < chars.len() && (chars[j] == ' ' || chars[j] == '\t') {
-                j += 1;
-            }
-            if j - i >= 2 {
-                collapsed.push(' ');
-            } else {
-                collapsed.push(ch);
-            }
-            i = j;
-        } else {
-            collapsed.push(ch);
-            i += 1;
-        }
-    }
-    let trimmed = collapsed.trim_start_matches(|c: char| {
-        c.is_whitespace() || matches!(c, ',' | ';' | ':' | '.' | '!' | '?' | '…')
-    });
-    trimmed.trim().to_string()
-}
-
+// Treat a quoted span as a single word, so dropping a neighbouring filler
+// cannot discard a quote as part of the punctuation between words.
 fn tokenize_words(text: &str) -> Vec<(usize, usize)> {
     let mut words = Vec::new();
-    let mut start: Option<usize> = None;
-    for (index, ch) in text.char_indices() {
-        if ch.is_alphanumeric() {
-            if start.is_none() {
-                start = Some(index);
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, ch)) = chars.next() {
+        if ch.is_alphanumeric() || is_hyphen(ch) {
+            while chars
+                .next_if(|(_, c)| c.is_alphanumeric() || is_hyphen(*c))
+                .is_some()
+            {}
+        } else {
+            let close = match ch {
+                '«' => '»',
+                '“' => '”',
+                '„' => '“',
+                '"' | '`' | '\'' => ch,
+                _ => continue,
+            };
+            for (_, c) in chars.by_ref() {
+                if c == close {
+                    break;
+                }
             }
-        } else if let Some(begin) = start.take() {
-            words.push((begin, index));
         }
-    }
-    if let Some(begin) = start {
-        words.push((begin, text.len()));
+        words.push((start, chars.peek().map_or(text.len(), |&(i, _)| i)));
     }
     words
 }
 
-/// Only whitespace or a hyphen may stand between the words of a verbal filler.
-fn is_gluable(text: &str, end: usize, next_start: usize) -> bool {
-    if end >= next_start {
-        return true;
+/// Return only the number of introductory words to skip. A standalone
+/// «типа» or «как бы» is never sufficient evidence of a hesitation.
+fn introductory_filler(
+    text: &str,
+    words: &[(usize, usize)],
+    at_start: bool,
+    before: &str,
+) -> usize {
+    if words.len() < 2 || !(at_start && before.trim().is_empty() || before.trim() == ",") {
+        return 0;
     }
-    text[end..next_start]
-        .chars()
-        .all(|c| c.is_whitespace() || is_hyphen(c))
-}
-
-/// First verbal-filler match: `(match_start, match_end, prev_word_end, next_word_start, at_start)`.
-fn find_verbal_filler(text: &str) -> Option<(usize, usize, usize, usize, bool)> {
-    let words = tokenize_words(text);
-    if words.is_empty() {
-        return None;
-    }
-    for start_index in 0..words.len() {
-        for pattern in VERBAL_FILLERS {
-            if start_index + pattern.len() > words.len() {
-                continue;
-            }
-            let mut matches = true;
-            for (offset, expected) in pattern.iter().enumerate() {
-                let (begin, end) = words[start_index + offset];
-                if text[begin..end].to_lowercase().as_str() != *expected {
-                    matches = false;
-                    break;
-                }
-                if offset > 0 {
-                    let previous_end = words[start_index + offset - 1].1;
-                    if !is_gluable(text, previous_end, begin) {
-                        matches = false;
-                        break;
-                    }
-                }
-            }
-            if matches {
-                let match_start = words[start_index].0;
-                let match_end = words[start_index + pattern.len() - 1].1;
-                let prev_end = if start_index == 0 {
-                    0
-                } else {
-                    words[start_index - 1].1
-                };
-                let next_start = if start_index + pattern.len() < words.len() {
-                    words[start_index + pattern.len()].0
-                } else {
-                    text.len()
-                };
-                return Some((
-                    match_start,
-                    match_end,
-                    prev_end,
-                    next_start,
-                    start_index == 0,
-                ));
-            }
+    let word = |i: usize| &text[words[i].0..words[i].1];
+    let gap = |i: usize| &text[words[i - 1].1..words[i].0];
+    let first = word(0).to_lowercase();
+    let pair = words.len() >= 3 && gap(1).chars().all(|c| matches!(c, ' ' | '\t'));
+    let count = match first.as_str() {
+        "ну" if pair && word(1).to_lowercase() == "типа" => 2,
+        "короче" if at_start && word(1).to_lowercase() != "чем" => 1,
+        "в" if at_start
+            && pair
+            && matches!(word(1).to_lowercase().as_str(), "общем" | "общем-то") =>
+        {
+            2
         }
-    }
-    None
-}
-
-fn strip_verbal_fillers(input: &str) -> (String, bool) {
-    let mut text = input.to_string();
-    let mut did_drop = false;
-    while let Some((match_start, match_end, prev_end, next_start, at_start)) =
-        find_verbal_filler(&text)
+        _ => return 0,
+    };
+    let after = gap(count);
+    if !after.contains(['\n', '\r'])
+        && (after.trim() == "," || (at_start && first == "ну" && after.trim().is_empty()))
     {
-        let phrase_is_upper = text[match_start..match_end]
-            .chars()
-            .next()
-            .map(|c| c.is_uppercase())
-            .unwrap_or(false);
-        let mut out = String::with_capacity(text.len());
-        out.push_str(&text[..prev_end]);
-        if next_start < text.len() {
-            let sep_before = &text[prev_end..match_start];
-            let sep_after = &text[match_end..next_start];
-            let chosen = if at_start {
-                String::new()
-            } else if !has_punct(sep_before) && has_punct(sep_after) {
-                sep_after.to_string()
-            } else {
-                sep_before.to_string()
-            };
-            out.push_str(&chosen);
-            let mut rest = text[next_start..].to_string();
-            if (at_start && phrase_is_upper) || (!chosen.is_empty() && ends_sentence(&chosen)) {
-                rest = capitalize_first(&rest);
-            }
-            out.push_str(&rest);
-        } else if ends_sentence(&text[match_end..next_start]) {
-            out.push_str(&text[match_end..next_start]);
-        }
-        text = out;
-        did_drop = true;
+        count
+    } else {
+        0
     }
-    (text, did_drop)
 }
 
 #[cfg(test)]
@@ -416,11 +323,15 @@ mod tests {
     fn keeps_units_after_a_number() {
         assert_eq!(clean_fillers("5 мм"), "5 мм");
         assert_eq!(clean_fillers("ширина 10 мм ровно"), "ширина 10 мм ровно");
+        assert_eq!(clean_fillers("Укажите длину в мм"), "Укажите длину в мм");
+        assert_eq!(clean_fillers("Письмо Э. Григга"), "Письмо Э. Григга");
+        assert_eq!(clean_fillers("Запиши букву э"), "Запиши букву э");
     }
 
     #[test]
     fn removes_drawn_out_sound_and_keeps_question_mark() {
-        assert_eq!(clean_fillers("Почему? А-а, как бы"), "Почему?");
+        assert_eq!(clean_fillers("Почему? А-а"), "Почему?");
+        assert_eq!(clean_fillers("Почему? А-а, как бы"), "Почему? Как бы");
     }
 
     #[test]
@@ -443,10 +354,32 @@ mod tests {
 
     #[test]
     fn removes_multiword_verbal_fillers() {
-        assert_eq!(clean_fillers("ну типа это как бы тест"), "это тест");
+        assert_eq!(clean_fillers("ну типа это как бы тест"), "это как бы тест");
         // The first surviving word keeps the sentence's capitalisation.
         assert_eq!(clean_fillers("Короче, в общем, тест"), "Тест");
         assert_eq!(clean_fillers("сказал, ну типа, привет"), "сказал, привет");
+        assert_eq!(clean_fillers("Короче, я согласен"), "Я согласен");
+        assert_eq!(clean_fillers("В общем-то, пора"), "Пора");
+        assert_eq!(clean_fillers("Ну типа 12 пунктов"), "12 пунктов");
+    }
+
+    #[test]
+    fn preserves_quoted_sounds_and_unambiguous_separators() {
+        for line in [
+            "Повтори «ну типа это как бы тест».",
+            "Скажи «хм» и «э-э-э».",
+            "Не меняй \"короче, это тест\".",
+            "Запиши `хм`.",
+            "Как бы я ни старался, ничего не выходит.",
+            "Короче, чем вчера.",
+            "Сделай короче, пожалуйста.",
+            "В общем-то случае",
+            "Уточни, какого типа, затем выбери.",
+            "Короче.",
+        ] {
+            assert_eq!(clean_fillers(line), line);
+        }
+        assert_eq!(clean_fillers("Скажи, эээ, «хм  хм»."), "Скажи, «хм  хм».");
     }
 
     #[test]

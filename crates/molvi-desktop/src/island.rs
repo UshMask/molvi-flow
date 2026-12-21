@@ -76,7 +76,7 @@ pub fn horizontal_size(listening: bool, processing: bool, scale: f32) -> (i32, i
     } else if processing {
         252.0
     } else {
-        176.0
+        208.0
     };
     (
         (width * scale).round() as i32,
@@ -86,17 +86,8 @@ pub fn horizontal_size(listening: bool, processing: bool, scale: f32) -> (i32, i
 
 /// Size of the vertical capsule (rotated 90° around the microphone).
 pub fn vertical_size(listening: bool, processing: bool, scale: f32) -> (i32, i32) {
-    let height = if listening {
-        236.0
-    } else if processing {
-        252.0
-    } else {
-        176.0
-    };
-    (
-        (38.0 * scale).round().max(1.0) as i32,
-        (height * scale).round() as i32,
-    )
+    let (width, height) = horizontal_size(listening, processing, scale);
+    (height, width)
 }
 
 /// The island turns vertical as soon as the horizontal capsule gets close to
@@ -288,6 +279,32 @@ pub fn apply_settings(
         .borrow_mut()
         .set_scale(settings.island_scale as f32);
     if let Some(w) = window.upgrade() {
+        let styles: Vec<_> = settings
+            .dictation_styles
+            .iter()
+            .filter(|s| s.pinned)
+            .collect();
+        let compact = settings.compact_island && styles.is_empty();
+        controller.borrow_mut().slot_delta = if compact {
+            -1
+        } else {
+            styles.len().saturating_sub(1) as i32
+        };
+        w.set_compact_island(settings.compact_island);
+        w.set_tools_open(false);
+        w.set_style_slot(0);
+        let options = w.get_style_options();
+        let buttons: Vec<_> = styles
+            .iter()
+            .map(|s| crate::StyleButton {
+                name: s.name.as_str().into(),
+                badge: s.badge.as_str().into(),
+                icon: crate::styles::icon(&options, &s.icon),
+            })
+            .collect();
+        w.set_style_buttons(slint::ModelRc::from(buttons.as_slice()));
+        w.set_history_enabled(settings.history_enabled);
+        w.set_open_on_hover(settings.history_hover);
         w.set_ui_scale(settings.island_scale as f32 / 100.0);
         w.set_ui_light(island_is_light(settings.island_theme));
         w.set_ui_opacity(settings.island_opacity as f32);
@@ -434,7 +451,7 @@ fn system_uses_light_theme() -> bool {
 // ---------------------------------------------------------------------------
 
 #[cfg(target_os = "windows")]
-mod win {
+pub(crate) mod win {
     use super::{PointI, RectI};
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
@@ -610,6 +627,7 @@ pub fn island_hwnd() -> isize {
 }
 
 pub struct IslandController {
+    slot_delta: i32,
     scale: f32,
     pivot: PointI,
     vertical: bool,
@@ -624,6 +642,7 @@ pub struct IslandController {
 impl Default for IslandController {
     fn default() -> Self {
         Self {
+            slot_delta: 0,
             scale: 1.0,
             pivot: PointI::default(),
             vertical: false,
@@ -648,11 +667,23 @@ impl IslandController {
     }
 
     fn horizontal(&self, listening: bool, processing: bool) -> (i32, i32) {
-        horizontal_size(listening, processing, self.scale)
+        let (width, height) = horizontal_size(listening, processing, self.scale);
+        (width + self.extra_length(listening, processing), height)
+    }
+
+    fn extra_length(&self, listening: bool, processing: bool) -> i32 {
+        if listening || processing {
+            0
+        } else {
+            // Round once, just as Slint does for the entire capsule.
+            ((208.0 + 32.0 * self.slot_delta as f32) * self.scale).round() as i32
+                - horizontal_size(false, false, self.scale).0
+        }
     }
 
     fn vertical(&self, listening: bool, processing: bool) -> (i32, i32) {
-        vertical_size(listening, processing, self.scale)
+        let (width, height) = vertical_size(listening, processing, self.scale);
+        (width, height + self.extra_length(listening, processing))
     }
 
     fn settings_pivot_boot(&self, store: &Arc<HistoryStore>) -> (PointI, bool) {
@@ -864,7 +895,10 @@ impl IslandController {
                 Some(w) => (
                     w.get_is_listening() || w.get_is_preparing(),
                     w.get_is_processing(),
-                    w.get_is_pinned() || w.get_is_done() || !w.get_auto_collapse(),
+                    w.get_is_pinned()
+                        || w.get_is_done()
+                        || w.get_history_open()
+                        || !w.get_auto_collapse(),
                 ),
                 None => return,
             };
@@ -879,11 +913,11 @@ impl IslandController {
             }
 
             if self.dock != EDGE_NONE {
-                self.docked_tick(window, cursor, pinned || listening || processing);
+                self.docked_tick(hwnd, window, cursor, pinned || listening || processing);
             } else {
                 // Re-centre every tick: Slint animates the window size on its own,
                 // so settling here keeps the rotation exactly around the microphone.
-                self.place();
+                self.place_window(hwnd);
             }
         }
         #[cfg(not(target_os = "windows"))]
@@ -976,12 +1010,17 @@ impl IslandController {
     }
 
     #[cfg(target_os = "windows")]
-    fn docked_tick(&mut self, window: &Weak<IslandWindow>, cursor: PointI, keep_open: bool) {
+    fn docked_tick(
+        &mut self,
+        hwnd: isize,
+        window: &Weak<IslandWindow>,
+        cursor: PointI,
+        keep_open: bool,
+    ) {
         let work = match win::work_area_at(self.pivot) {
             Some(work) => work,
             None => return,
         };
-        let hwnd = win::find_island_hwnd(ISLAND_TITLE);
         let rect = win::window_rect(hwnd).unwrap_or_default();
 
         let inside = cursor.x >= rect.left - 4
@@ -1029,7 +1068,11 @@ impl IslandController {
 
     #[cfg(target_os = "windows")]
     fn place(&self) {
-        let hwnd = win::find_island_hwnd(ISLAND_TITLE);
+        self.place_window(win::find_island_hwnd(ISLAND_TITLE));
+    }
+
+    #[cfg(target_os = "windows")]
+    fn place_window(&self, hwnd: isize) {
         let rect = match win::window_rect(hwnd) {
             Some(rect) => rect,
             None => return,
@@ -1076,6 +1119,15 @@ impl IslandController {
 
 pub(crate) fn connect_preview(window: &IslandWindow, preview: &crate::PreviewWindow) {
     preview.set_motion(window.get_motion());
+    let layout = preview.as_weak();
+    preview.on_layout_lines(move |prefix, suffix| {
+        if let Some(p) = layout.upgrade() {
+            let lines = crate::live_preview::preview_lines(&prefix, &suffix, |s| {
+                p.invoke_fits_line(s.into())
+            });
+            p.set_lines(slint::ModelRc::new(slint::VecModel::from(lines)));
+        }
+    });
     let island = window.as_weak();
     let bubble = preview.as_weak();
     window.on_toggle_preview(move || {
@@ -1385,19 +1437,19 @@ mod tests {
         );
         assert_eq!(
             docked_size(EDGE_LEFT, true, 1.0, horizontal, vertical),
-            (42, 200)
+            (42, 232)
         );
         assert_eq!(
             docked_size(EDGE_BOTTOM, true, 1.0, horizontal, vertical),
-            (200, 42)
+            (232, 42)
         );
     }
 
     #[test]
     fn island_scale_scales_the_capsule_and_the_docked_tab() {
-        // 150 % -> idle capsule 264x57, vertical capsule 57x264.
-        assert_eq!(horizontal_size(false, false, 1.5), (264, 57));
-        assert_eq!(vertical_size(false, false, 1.5), (57, 264));
+        // 150 % -> idle capsule 312x57, vertical capsule 57x312.
+        assert_eq!(horizontal_size(false, false, 1.5), (312, 57));
+        assert_eq!(vertical_size(false, false, 1.5), (57, 312));
         // 200 % -> the docked tab grows with the capsule as well.
         assert_eq!(
             docked_size(
@@ -1423,14 +1475,38 @@ mod tests {
     }
 
     #[test]
+    fn compact_and_pinned_styles_resize_only_idle_controls() {
+        for delta in [-1, 0, 1, 4] {
+            for scale in [0.75, 1.0, 1.13, 1.25, 1.5, 2.0] {
+                let controller = IslandController {
+                    slot_delta: delta,
+                    scale,
+                    ..Default::default()
+                };
+                let expected = ((208.0 + 32.0 * delta as f32) * scale).round() as i32;
+                assert_eq!(controller.horizontal(false, false).0, expected);
+                assert_eq!(controller.vertical(false, false).1, expected);
+                assert_eq!(
+                    controller.horizontal(true, false),
+                    horizontal_size(true, false, scale)
+                );
+                assert_eq!(
+                    controller.vertical(false, true),
+                    vertical_size(false, true, scale)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn scaled_capsule_turns_vertical_a_bit_later() {
         let (horizontal, vertical) = (
             horizontal_size(false, false, 2.0),
             vertical_size(false, false, 2.0),
         );
-        // Unscaled threshold is 88 + 40 = 128 px; at 200 % it is 176 + 40 = 216 px.
+        // Unscaled threshold is 104 + 40 = 144 px; at 200 % it is 208 + 40 = 248 px.
         assert!(!decide_vertical(
-            PointI { x: 230, y: 600 },
+            PointI { x: 260, y: 600 },
             work(),
             horizontal,
             vertical

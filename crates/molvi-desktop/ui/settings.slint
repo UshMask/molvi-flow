@@ -1,5 +1,6 @@
-import { LearnPrompt } from "learn-prompt.slint";
-import { NavAction, RecordAction, MenuRow, ToolTile } from "dictation-controls.slint";
+import { StyleIcon, StyleIcons, StylePicker } from "style-icons.slint";
+import { LearnPrompt, LearnedRule } from "learn-prompt.slint";
+import { NavAction, RecordAction, MenuRow, ToolTile, SettingsTile, ShortcutAction } from "dictation-controls.slint";
 import { TextModel } from "text-model.slint";
 import { LineEdit, TextEdit } from "editors.slint";
 import { AboutSlint, ScrollView, Palette } from "std-widgets.slint";
@@ -14,7 +15,27 @@ export struct HistoryItemData {
     final_text: string,
 }
 
+export struct StyleRow {
+    name: string, badge: string, icon: StyleIcon, prompt: string, gguf: string, pinned: bool,
+}
+
 export component SettingsWindow inherits Window {
+    in-out property <[StyleRow]> styles;
+    in-out property <int> style-index: -1;
+    in-out property <string> style-name;
+    in-out property <string> style-badge;
+    in-out property <StyleIcon> style-icon;
+    out property <[StyleIcon]> style-options: StyleIcons.items;
+    in-out property <string> style-prompt;
+    in-out property <string> style-gguf;
+    in-out property <bool> style-pinned;
+    in-out property <int> other-pins;
+    in-out property <bool> confirm-style-delete;
+    callback select-style(int);
+    callback add-style();
+    callback choose-style-model();
+    callback remove-style();
+    callback raise-style();
     callback choose-gguf(bool);
     in-out property <string> translation-gguf-path;
     in-out property <bool> translation-busy;
@@ -27,6 +48,26 @@ export component SettingsWindow inherits Window {
     in-out property <string> edit-provider: "Auto";
     in-out property <int> edit-backend;
     changed translation-gguf-path => { root.translation-test-status = ""; }
+    private property <bool> local-editor-available: root.edit-backend == 2 ? root.local-llm-path != ""
+        : root.edit-backend == 1 && root.edit-server-url != "" && root.edit-server-model != "";
+    private property <bool> same-local-model: root.translation-backend == root.edit-backend
+        && (root.edit-backend == 2 ? root.translation-gguf-path == root.local-llm-path
+            : root.translation-server-url == root.edit-server-url && root.translation-server-model == root.edit-server-model);
+    // Copy the model once. The two routes and their credentials remain independent.
+    public function use-editor-for-translation() {
+        if root.local-editor-available && !root.translation-busy {
+            root.translation-backend = root.edit-backend;
+            if root.edit-backend == 2 {
+                root.translation-gguf-path = root.local-llm-path;
+            } else {
+                if root.translation-server-url != root.edit-server-url { root.translation-server-key = ""; }
+                root.translation-server-url = root.edit-server-url;
+                root.translation-server-model = root.edit-server-model;
+            }
+            root.translate-options = true;
+            root.translation-test-status = "";
+        }
+    }
 
     in-out property <int> active_tab: 9;
     in property <string> home-shortcut;
@@ -38,6 +79,8 @@ export component SettingsWindow inherits Window {
     in property <string> last-status;
     in property <bool> last-error;
     in property <bool> last-can-restore;
+    in property <bool> last-has-raw;
+    in property <bool> last-showing-raw;
     in property <bool> last-partial;
     in-out property <bool> last-busy;
     in-out property <bool> phone-running;
@@ -70,6 +113,7 @@ export component SettingsWindow inherits Window {
     callback last-clear();
     callback last-polish();
     callback last-restore();
+    callback last-switch-version();
 
     // 1. Dictation properties
     in-out property <int> hotkey_activation: 0;
@@ -167,6 +211,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> show_island: true;
     in-out property <bool> pin_island: false;
     in-out property <bool> collapse-island: true;
+    in-out property <bool> compact-island: true;
     in-out property <int> theme-index: 0;
     in-out property <int> island_scale: 100; // 75..200%
     in-out property <int> island_opacity: 0; // 0..70%
@@ -182,6 +227,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> hud_enabled: true;
     in-out property <bool> protect_code: false;
     in-out property <bool> history_enabled: true;
+    in-out property <bool> history-hover: false;
     in-out property <string> retention_days: "30";
 
     // 8. Network properties
@@ -250,6 +296,9 @@ export component SettingsWindow inherits Window {
     in-out property <string> learn-from;
     in-out property <string> learn-to;
     in-out property <string> learn-app;
+    in-out property <string> scope-name;
+    in-out property <string> learned-rule;
+    callback undo-rule();
     in-out property <int> learn-count;
     callback learn(string);
     in-out property <bool> can-update-history;
@@ -270,13 +319,18 @@ export component SettingsWindow inherits Window {
     callback save-result();
     callback allow-leave() -> bool;
     allow-leave => { return true; }
+    private property <bool> from-home;
+    private property <int> parent-tab: root.tools-page ? 10 : root.active-tab == 7 || root.active-tab == 8 ? 15 :
+        root.from-home && (root.active-tab == 0 || root.active-tab == 1) ? 9 : 11;
     public function navigate(tab: int) {
         if tab != root.active-tab && root.allow-leave() {
+            root.from-home = root.active-tab == 9 && (tab == 0 || tab == 1);
             root.active-tab = tab;
         }
     }
     init => { Palette.color-scheme = ColorScheme.dark; }
     changed active-tab => {
+        root.learned-rule = "";
         root.learn-from = "";
         section-scroll.content-y = 0px;
         root.show-actions = false;
@@ -284,6 +338,7 @@ export component SettingsWindow inherits Window {
         if root.active-tab == 12 { root.phone-detect(); }
     }
     changed last-text => {
+        root.learned-rule = "";
         root.show-actions = false;
         if root.active-tab == 9 { section-scroll.content-y = 0px; }
     }
@@ -347,7 +402,7 @@ export component SettingsWindow inherits Window {
                     Rectangle {
                         width: 10px;
                         Rectangle { width: 9px; height: 9px; border-radius: 5px;
-                            background: root.home-location == "На компьютере" ? SettingsColors.accent : #ffbf78; }
+                            background: root.home-location == "Диктовка на ПК" ? SettingsColors.accent : #ffbf78; }
                     }
                     Text {
                         text: root.home-location; color: SettingsColors.text;
@@ -359,10 +414,10 @@ export component SettingsWindow inherits Window {
                     SettingsAction { height: 38px; label: "Проверить диктовку"; clicked => { root.run-wizard(); } }
                 }
                 if root.active-tab != 9 && root.active-tab != 11 && root.active-tab != 10 && root.active-tab != 4 : Rectangle {
-                    width: 143px;
+                    width: 158px;
                     NavAction {
-                        label: "Назад"; compact: true; glyph: @image-url("icons/tabler/chevron-left.svg");
-                        clicked => { root.navigate(root.tools-page ? 10 : root.active-tab == 2 || root.active-tab == 3 ? 14 : root.active-tab == 5 || root.active-tab == 7 || root.active-tab == 8 ? 15 : 11); }
+                        label: root.section-titles[root.parent-tab]; compact: true; glyph: @image-url("icons/tabler/chevron-left.svg");
+                        clicked => { root.navigate(root.parent-tab); }
                     }
                 }
             }
@@ -405,10 +460,10 @@ export component SettingsWindow inherits Window {
                                 color: SettingsColors.secondary; font-size: 17px;
                                 vertical-alignment: center; overflow: elide;
                             }
-                            if root.home-key != "" && root.home-activity == "" && !root.home-model-missing : Rectangle {
-                                border-radius: 6px; border-width: 1px; border-color: #768087;
-                                width: key-label.preferred-width + 28px;
-                                key-label := Text { text: root.home-key; color: SettingsColors.text; font-size: 17px; }
+                            if root.home-key != "" && root.home-activity == "" && !root.home-model-missing : ShortcutAction {
+                                label: root.home-key;
+                                enabled: !root.home-working && !root.home-capturing;
+                                clicked => { root.navigate(0); }
                             }
                             if root.home-capturing : SettingsAction {
                                 label: "Отменить"; clicked => { root.home-cancel(); }
@@ -419,7 +474,7 @@ export component SettingsWindow inherits Window {
                         Rectangle { height: 2px; }
                         HorizontalLayout {
                             Text {
-                                text: "Последняя диктовка" + (root.last-time == "" ? "" : "  ·  " + root.last-time);
+                                text: (root.last-showing-raw ? "Исходная расшифровка" : "Последняя диктовка") + (root.last-time == "" ? "" : "  ·  " + root.last-time);
                                 color: SettingsColors.secondary; font-size: 15px; horizontal-stretch: 1;
                             }
                             if root.last-error : Text { text: root.last-status; color: SettingsColors.warning; wrap: word-wrap; }
@@ -444,11 +499,18 @@ export component SettingsWindow inherits Window {
                                 }
                             }
                             HorizontalLayout {
-                                spacing: 14px;
+                                spacing: root.last-has-raw ? 6px : 14px;
                                 NavAction { compact: true; glyph: @image-url("icons/tabler/copy.svg"); label: "Копировать"; clicked => {root.last-copy();} }
-                                NavAction { compact: true; glyph: @image-url("icons/tabler/pencil.svg"); label: "Исправить";
+                                if !root.last-showing-raw : NavAction { compact: true; glyph: @image-url("icons/tabler/pencil.svg"); label: "Исправить";
                                     enabled: !root.last-busy && !root.home-capturing && !root.home-working;
                                     clicked => {root.edit-result();} }
+                                if root.last-has-raw : NavAction {
+                                    compact: true;
+                                    glyph: @image-url("icons/tabler/quote.svg");
+                                    label: root.last-showing-raw ? "Результат" : "Исходник";
+                                    enabled: !root.last-busy && !root.home-capturing && !root.home-working;
+                                    clicked => {root.last-switch-version();}
+                                }
                                 Rectangle { horizontal-stretch: 1; }
                                 NavAction { compact: true; label: root.show-actions ? "Свернуть" : "Ещё";
                                     glyph: @image-url("icons/tabler/dots.svg"); clicked => {root.show-actions = !root.show-actions;} }
@@ -460,14 +522,19 @@ export component SettingsWindow inherits Window {
                             if root.show-actions || root.last-partial : HorizontalLayout {
                                 spacing: 8px;
                                 SettingsAction { label: root.last-partial ? "Вставить всё…" : "Вставить…"; clicked => {root.last-paste();} }
-                                SettingsAction { label: "Улучшить ИИ…"; enabled: !root.last-busy; clicked => {root.last-polish();} }
+                                if !root.last-showing-raw : SettingsAction { label: "Улучшить ИИ…"; enabled: !root.last-busy; clicked => {root.last-polish();} }
                                 SettingsAction { label: "Убрать с главной"; clicked => {root.last-clear();} }
                             }
                             if root.last-can-restore : SettingsAction {
                                 label: "Вернуть исходный текст на главной"; enabled: !root.last-busy; clicked => {root.last-restore();}
                             }
                         }
+                        if root.learned-rule != "" && root.learn-from == "" : LearnedRule {
+                            summary: root.learned-rule;
+                            undo => { root.undo-rule(); }
+                        }
                         if root.learn-from != "" : LearnPrompt {
+                            scope-name: root.scope-name;
                             learn-from: root.learn-from;
                             learn-to: root.learn-to;
                             learn-app: root.learn-app;
@@ -477,7 +544,12 @@ export component SettingsWindow inherits Window {
                         }
                         if root.editing-result : VerticalLayout {
                             spacing: 8px;
-                            TextEdit { text <=> root.result-draft; height: 104px; wrap: word-wrap; }
+                            TextEdit {
+                                text <=> root.result-draft; height: 104px; wrap: word-wrap;
+                                correction: true;
+                                save-correction => { if root.result-draft != root.last-text && root.result-draft != "" { root.save-result(); } }
+                                cancel-correction => { root.editing-result = false; root.result-draft = ""; }
+                            }
                             if root.can-update-history : CheckBox { text: "Обновить и в истории"; checked <=> root.update-history; }
                             Text { text: root.can-update-history && root.update-history ? "Вставленный текст не изменится. Исходная диктовка останется в истории." : "Изменится только копия на главной. Уже вставленный текст останется прежним.";
                                 color: SettingsColors.muted; wrap: word-wrap; }
@@ -485,6 +557,7 @@ export component SettingsWindow inherits Window {
                                 spacing: 8px;
                                 SettingsAction { label: root.update-history ? "Сохранить правку" : "Сохранить копию"; enabled: root.result-draft != root.last-text && root.result-draft != ""; primary: true; clicked => { root.save-result(); } }
                                 SettingsAction { label: "Отменить"; clicked => { root.editing-result = false; root.result-draft = ""; } }
+                                Text { text: "Ctrl + Enter — сохранить   ·   Esc — отменить"; color: SettingsColors.secondary; font-size: 12px; vertical-alignment: center; horizontal-alignment: right; }
                             }
                         }
                         if root.show-actions : VerticalLayout {
@@ -525,21 +598,75 @@ export component SettingsWindow inherits Window {
                         }
                     }
                     if root.active-tab == 11 : VerticalLayout {
-                        alignment: start;
-                        MenuRow { label: "Запись и вставка"; detail: "Клавиша, микрофон и шумоподавление";
-                            status: (root.selected-hotkey == "Right Alt" ? "Правый Alt" : root.selected-hotkey == "Right Ctrl" ? "Правый Ctrl" : root.selected-hotkey)
-                                + (root.output-mode == 1 ? "  ·  Буфер" : "  ·  Вставка"); clicked => { root.navigate(0); } }
-                        MenuRow { label: "Распознавание"; detail: "Язык, модель и сервис";
-                            status: root.use-local-engine ? ["GigaAM v3", "GigaAM v4", "Multilingual v2", "GigaAM v4 RNN-T", "GigaAM v4 FP32"][root.local-asr-model] : "Через сервис";
-                            highlighted: root.use-local-engine && root.local-model-ready; clicked => { root.navigate(1); } }
-                        MenuRow { label: "Обработка текста"; detail: "Оформление и действия с выделением";
-                            status: root.translate-enabled ? (root.ai-polish-enabled ? "Перевод и ИИ" : "Перевод") : root.ai-polish-enabled ? "Редактор с ИИ" : "Без перевода и ИИ";
-                            clicked => { root.navigate(14); } }
-                        MenuRow { label: "Данные и доступ"; detail: "История, контекст окна и словарь";
-                            status: !root.history-enabled ? "История выключена" : root.retention-days == "0" ? "Без ограничения" : "История · " + root.retention-days + " дн.";
-                            clicked => { root.navigate(6); } }
-                        MenuRow { label: "Приложение"; detail: "Запуск, внешний вид, обновления и сеть";
-                            status: root.autostart ? "Автозапуск" : ""; clicked => { root.navigate(15); } }
+                        alignment: start; spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            SettingsTile {
+                                label: "Запись и вставка"; glyph: @image-url("icons/tabler/microphone.svg");
+                                detail: "Микрофон и горячая клавиша";
+                                status: !root.microphone-enabled ? "Микрофон выключен" :
+                                    (root.selected-hotkey == "Right Alt" ? "Правый Alt" : root.selected-hotkey == "Right Ctrl" ? "Правый Ctrl" : root.selected-hotkey)
+                                    + (root.output-mode == 1 ? "  ·  Только в буфер" : "  ·  Вставка в поле");
+                                clicked => { root.navigate(0); }
+                            }
+                            SettingsTile {
+                                label: "Распознавание"; glyph: @image-url("icons/captions.svg");
+                                detail: "Язык и модель речи";
+                                status: root.use-local-engine ? ["GigaAM v3", "GigaAM v4", "Multilingual v2", "GigaAM v4 RNN-T", "GigaAM v4 FP32"][root.local-asr-model]
+                                    + (root.local-model-ready ? "  ·  На ПК" : "  ·  Нужна модель") : "Через сервис";
+                                highlighted: root.use-local-engine && root.local-model-ready;
+                                clicked => { root.navigate(1); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            SettingsTile {
+                                label: "Перевод"; glyph: @image-url("icons/translate.svg");
+                                detail: "Языки и модель перевода";
+                                status: root.translate-enabled ? "Включён для диктовки" : "Выключен для диктовки";
+                                highlighted: root.translate-enabled;
+                                clicked => { root.navigate(2); }
+                            }
+                            SettingsTile {
+                                label: "Редактирование"; glyph: @image-url("icons/tabler/pencil.svg");
+                                detail: "Стили, инструкции и модель ИИ";
+                                status: root.ai-polish-enabled ? "Включено для диктовки" : "Выключено для диктовки";
+                                highlighted: root.ai-polish-enabled;
+                                clicked => { root.navigate(3); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            SettingsTile {
+                                label: "Обработка текста"; glyph: @image-url("icons/tabler/align-left.svg");
+                                detail: "Оформление и выделение";
+                                status: root.ai-polish-enabled && root.translate-enabled ?
+                                    (root.pipeline-order == 0 ? "Перевод → Редактирование" : "Редактирование → Перевод") :
+                                    root.hud-enabled ? "Панель выделения  ·  " + root.selected-text-hotkey : "Панель выделения выключена";
+                                clicked => { root.navigate(14); }
+                            }
+                            SettingsTile {
+                                label: "Внешний вид"; glyph: @image-url("icons/tabler/layout-grid.svg");
+                                detail: "Тема, островок и черновик";
+                                status: (root.theme-index == 1 ? "Светлая" : "Тёмная") + (root.compact-island ? "  ·  Компактный островок" : "  ·  Полный островок");
+                                clicked => { root.navigate(5); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            SettingsTile {
+                                label: "Данные и доступ"; glyph: @image-url("icons/tabler/history.svg");
+                                detail: "История, контекст и словарь";
+                                status: !root.history-enabled ? "История выключена" : root.retention-days == "0" ? "История без ограничения" : "История  ·  " + root.retention-days + " дн.";
+                                clicked => { root.navigate(6); }
+                            }
+                            SettingsTile {
+                                label: "Приложение"; glyph: @image-url("icons/tabler/settings.svg");
+                                detail: "Автозапуск, обновления и сеть";
+                                status: root.autostart ? "Автозапуск включён" : "Автозапуск выключен";
+                                clicked => { root.navigate(15); }
+                            }
+                        }
                     }
                     if root.active-tab == 14 : VerticalLayout {
                         alignment: start;
@@ -558,8 +685,6 @@ export component SettingsWindow inherits Window {
                             LineEdit { width: 184px; text <=> root.selected_text_hotkey; placeholder-text: "Alt+U"; }
                         }
                     }
-                    MenuRow { label: "Перевод"; detail: root.translate-enabled ? "Включён для диктовки" : "Языки, модель и проверка перевода"; clicked => { root.navigate(2); } }
-                        MenuRow { label: "Редактирование"; detail: root.ai-polish-enabled ? "Включено для диктовки" : "Стиль, модель ИИ и инструкции"; clicked => { root.navigate(3); } }
                     }
                     if root.active-tab == 14 && root.ai-polish-enabled && root.translate-enabled : SettingsField {
                         label: "Порядок обработки";
@@ -568,7 +693,6 @@ export component SettingsWindow inherits Window {
                     if root.active-tab == 15 : VerticalLayout {
                         CheckBox { text: "Запускать при входе в Windows"; checked <=> root.autostart; }
                         alignment: start;
-                        MenuRow { label: "Внешний вид"; detail: "Островок, черновик и панель выделения"; clicked => { root.navigate(5); } }
                         MenuRow { label: "Обновления и сведения"; detail: "Версия, проверка обновлений и лицензии"; clicked => { root.navigate(8); } }
                         MenuRow { label: "Сеть и прокси"; detail: root.use-system-proxy ? "Системный прокси Windows" : "Прямое соединение"; clicked => { root.navigate(7); } }
                         HorizontalLayout {
@@ -876,9 +1000,23 @@ export component SettingsWindow inherits Window {
                         }
                         Text { text: "Для перевода выделенного текста нажмите Alt + Q."; color: SettingsColors.muted; wrap: word-wrap; font-size: 12px; }
                     }
-                    if !root.translate-enabled : SettingsAction {
-                        label: root.translate-options ? "Свернуть параметры модели" : "Настроить модель для перевода по Alt + Q";
-                        clicked => { root.translate-options = !root.translate-options; }
+                    if !root.translate-enabled && !root.translate-options : Text {
+                        text: root.translation-backend == 1 ? "Локальный сервер · " + root.translation-server-model
+                            : root.translation-backend == 2 ? "Локальный файл · " + root.translation-gguf-path
+                            : "Облако · " + root.translate-model;
+                        color: SettingsColors.secondary; overflow: elide;
+                    }
+                    if !root.translate-enabled || (root.local-editor-available && !root.same-local-model) : HorizontalLayout {
+                        spacing: 8px;
+                        if !root.translate-enabled : SettingsAction {
+                            label: root.translate-options ? "Свернуть параметры" : "Настроить модель";
+                            clicked => { root.translate-options = !root.translate-options; }
+                        }
+                        if root.local-editor-available && !root.same-local-model : SettingsAction {
+                            label: "Взять модель из «Редактирования»";
+                            enabled: !root.translation-busy;
+                            clicked => { root.use-editor-for-translation(); }
+                        }
                     }
                     if root.translate-enabled || root.translate-options || root.translation-busy : TextModel {
                         translation: true;
@@ -903,6 +1041,66 @@ export component SettingsWindow inherits Window {
                     alignment: start;
                     spacing: 12px;
                     CheckBox { text: "Редактировать текст с помощью ИИ после диктовки"; checked <=> root.ai_polish_enabled; }
+                    SettingsCard {
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "Стили диктовки"; font-size: 16px; font-weight: 600; color: SettingsColors.text; }
+                            SettingsAction { width: 140px; label: "+ Добавить"; clicked => { root.add-style(); } }
+                        }
+                        Text { text: "Закреплено " + (root.other-pins + (root.style-pinned ? 1 : 0)) + " из 5. Первый закреплённый стиль используется при включённом редактировании. Без закреплений работает общая инструкция."; wrap: word-wrap; color: SettingsColors.secondary; }
+                        for style[i] in root.styles : SettingsAction {
+                            selected: i == root.style-index;
+                            min-width: 0px;
+                            clip: true;
+                            private property <StyleIcon> mark: self.selected ? root.style-icon : style.icon;
+                            label: ((self.selected ? root.style-pinned : style.pinned) ? "●  " : "") + (self.selected ? root.style-name : style.name);
+                            if self.mark.key != "" : Image {
+                                x: 14px; width: 18px; height: 18px;
+                                source: parent.mark.glyph;
+                                colorize: parent.selected ? SettingsColors.accent : SettingsColors.text;
+                            }
+                            if self.mark.key == "" : Text {
+                                x: 14px; width: 24px; horizontal-alignment: center;
+                                text: parent.selected ? root.style-badge : style.badge;
+                                color: parent.selected ? SettingsColors.accent : SettingsColors.text;
+                            }
+                            clicked => { root.select-style(i); }
+                        }
+                        if root.style-index >= 0 : VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "Название стиля"; color: SettingsColors.text; }
+                                LineEdit { text <=> root.style-name; placeholder-text: "Название стиля"; }
+                            }
+                            StylePicker {
+                                choice <=> root.style-icon;
+                                if root.style-icon.key == "" : LineEdit {
+                                    width: 140px; text <=> root.style-badge; placeholder-text: "1–2 символа";
+                                }
+                            }
+                            Text { text: "Как обработать диктовку"; color: SettingsColors.text; }
+                            TextEdit { text <=> root.style-prompt; height: 88px; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                LineEdit { text <=> root.style-gguf; placeholder-text: "Общая модель редактирования"; }
+                                SettingsAction { width: 140px; label: "Выбрать GGUF"; clicked => { root.choose-style-model(); } }
+                                if root.style-gguf != "" : SettingsAction { width: 110px; label: "Сбросить"; clicked => { root.style-gguf = ""; } }
+                            }
+                            CheckBox {
+                                text: root.other-pins >= 5 ? "Сначала открепите один из пяти стилей" : "Показывать на островке";
+                                enabled: root.other-pins < 5;
+                                checked <=> root.style-pinned;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                SettingsAction { label: "Выше"; enabled: root.style-index > 0; clicked => { root.raise-style(); } }
+                                SettingsAction { label: root.confirm-style-delete ? "Подтвердить удаление" : "Удалить";
+                                    clicked => { if root.confirm-style-delete { root.remove-style(); } else { root.confirm-style-delete = true; } } }
+                                if root.confirm-style-delete : SettingsAction { label: "Отмена"; clicked => { root.confirm-style-delete = false; } }
+                            }
+                        }
+                    }
                     if !root.ai-polish-enabled : SettingsAction {
                         label: root.edit-options ? "Свернуть параметры модели" : "Настроить модель для правки по Alt + W";
                         clicked => { root.edit-options = !root.edit-options; }
@@ -924,7 +1122,7 @@ export component SettingsWindow inherits Window {
                         choose-file => {root.choose-gguf(false);}
                         test => {root.check_local_llm();}
                     }
-                    Text { text: "Стиль редактирования"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
+                    Text { text: "Общая инструкция"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
                     HorizontalLayout {
                         spacing: 8px;
                         SettingsAction { label: "Исправление ошибок"; clicked => { root.set_prompt_preset(0); root.show-prompt = true; } }
@@ -979,10 +1177,21 @@ export component SettingsWindow inherits Window {
                     SettingsCard {
                         Text { text: "Островок"; color: SettingsColors.text; font-size: 15px; font-weight: 600; }
                         CheckBox { text: "Показывать островок в режиме ожидания"; checked <=> root.show_island; }
+                        CheckBox { text: "Компактный островок"; checked <=> root.compact-island; }
+                        if root.compact-island : Text {
+                            text: "Перевод и улучшение текста — в меню «…». Закреплённые стили раскрывают полную панель.";
+                            wrap: word-wrap; color: SettingsColors.secondary;
+                        }
                         CheckBox { text: "Сворачивать островок у края экрана во вкладку"; checked <=> root.collapse-island; }
                         Text {
                             text: root.pin_island ? "Пока островок закреплён, он остаётся раскрытым."
                                 : root.collapse-island ? "Наведите курсор на полоску у края, чтобы открыть панель." : "У края экрана панель останется раскрытой.";
+                            wrap: word-wrap; color: SettingsColors.secondary;
+                        }
+                        if root.history-enabled : CheckBox { text: "Показывать последние диктовки при наведении на часы"; checked <=> root.history-hover; }
+                        if root.history-enabled : Text {
+                            text: root.history-hover ? "Текст виден при наведении. Щелчок откроет всю историю."
+                                : "Текст появится только по щелчку на часы. Вся история — Alt + H.";
                             wrap: word-wrap; color: SettingsColors.secondary;
                         }
                         CheckBox { text: "Закрепить островок после диктовки"; checked <=> root.pin_island; }
